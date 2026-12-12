@@ -1,3 +1,4 @@
+import { normalizeLanguages, normalizeSpecies } from '@/lib/profile-options';
 import { getSafeAvatarUrl } from '@/lib/validation';
 
 export interface KeycloakUserProfile {
@@ -20,6 +21,7 @@ export interface UserProfileData {
   nickname: string;
   telegram: string;
   species: string;
+  languages: string[];
   pronouns: string;
   phone: string;
   street: string;
@@ -236,7 +238,10 @@ export async function updateKeycloakUser(
 
   const attributesPayload: Record<string, string[]> = {};
   if (updated.telegram !== undefined) attributesPayload.telegram = [updated.telegram];
-  if (updated.species !== undefined) attributesPayload.species = [updated.species];
+  if (updated.species !== undefined) {
+    attributesPayload.species = updated.species ? [updated.species] : [];
+  }
+  if (updated.languages !== undefined) attributesPayload.languages = updated.languages;
   if (updated.pronouns !== undefined) attributesPayload.pronouns = [updated.pronouns];
   if (updated.phone !== undefined) attributesPayload.phone = [updated.phone];
   if (updated.street !== undefined) attributesPayload.street = [updated.street];
@@ -449,7 +454,8 @@ function mapKeycloakToProfile(data: KeycloakUserProfile): UserProfileData {
     emailVerified: Boolean(data.emailVerified),
     nickname: getAttr('nickname') || data.username || '',
     telegram: getAttr('telegram'),
-    species: getAttr('species') || 'Other',
+    species: normalizeSpecies(getAttr('species')),
+    languages: normalizeLanguages(data.attributes?.languages),
     pronouns: getAttr('pronouns') || '',
     phone: getAttr('phone') || '',
     street: getAttr('street') || '',

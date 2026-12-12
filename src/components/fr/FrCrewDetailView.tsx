@@ -707,6 +707,22 @@ export function FrCrewDetailView({
                       </Table.Td>
                     </Table.Tr>
                     <Table.Tr>
+                      <Table.Td c="dimmed">Languages</Table.Td>
+                      <Table.Td fw={600}>
+                        {profile.languages && profile.languages.length > 0 ? (
+                          <Group gap={6}>
+                            {profile.languages.map((lang) => (
+                              <Pill key={lang} size="xs">
+                                {lang}
+                              </Pill>
+                            ))}
+                          </Group>
+                        ) : (
+                          '—'
+                        )}
+                      </Table.Td>
+                    </Table.Tr>
+                    <Table.Tr>
                       <Table.Td c="dimmed">Phone</Table.Td>
                       <Table.Td fw={600}>{profile.phone || '—'}</Table.Td>
                     </Table.Tr>

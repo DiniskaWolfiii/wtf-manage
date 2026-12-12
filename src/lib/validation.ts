@@ -1,5 +1,10 @@
 import type { UserProfileData } from '@/lib/keycloak';
 import type { PortalSettings, QuickLink } from '@/lib/portal-config';
+import {
+  LANGUAGE_SET,
+  MAX_PROFILE_LANGUAGES,
+  SPECIES_SET,
+} from '@/lib/profile-options';
 
 export const ALLOWED_AVATAR_MIME_TYPES = new Set([
   'image/png',
@@ -108,7 +113,10 @@ function isValidCalendarDate(dateStr: string): boolean {
 }
 
 const EDITABLE_PROFILE_STRING_FIELDS: Array<{
-  key: keyof Omit<UserProfileData, 'id' | 'username' | 'avatarUrl' | 'emailVerified'>;
+  key: keyof Omit<
+    UserProfileData,
+    'id' | 'username' | 'avatarUrl' | 'emailVerified' | 'languages'
+  >;
   maxLength: number;
 }> = [
   { key: 'firstName', maxLength: 100 },
@@ -143,11 +151,14 @@ export function sanitizeProfileUpdate(body: unknown): Partial<UserProfileData> |
     if (value === undefined) {
       continue;
     }
-    if (typeof value !== 'string') {
+    if (typeof value !== 'string' || value.length > maxLength * 2) {
       return null;
     }
     const trimmed = value.trim();
     if (trimmed.length > maxLength) {
+      return null;
+    }
+    if (key === 'species' && trimmed && !SPECIES_SET.has(trimmed)) {
       return null;
     }
     if (key === 'email' && trimmed && !BASIC_EMAIL_REGEX.test(trimmed)) {
@@ -157,6 +168,35 @@ export function sanitizeProfileUpdate(body: unknown): Partial<UserProfileData> |
       return null;
     }
     sanitized[key] = trimmed;
+  }
+
+  if (input.languages !== undefined) {
+    if (
+      !Array.isArray(input.languages) ||
+      input.languages.length > MAX_PROFILE_LANGUAGES * 2
+    ) {
+      return null;
+    }
+    const seen = new Set<string>();
+    const cleanLanguages: string[] = [];
+    for (const item of input.languages) {
+      if (typeof item !== 'string' || item.length > 64) {
+        return null;
+      }
+      const trimmed = item.trim();
+      if (!trimmed || !LANGUAGE_SET.has(trimmed)) {
+        return null;
+      }
+      if (seen.has(trimmed)) {
+        continue;
+      }
+      seen.add(trimmed);
+      cleanLanguages.push(trimmed);
+      if (cleanLanguages.length > MAX_PROFILE_LANGUAGES) {
+        return null;
+      }
+    }
+    sanitized.languages = cleanLanguages;
   }
 
   // avatarUrl is managed exclusively via /api/profile/avatar and intentionally ignored here.

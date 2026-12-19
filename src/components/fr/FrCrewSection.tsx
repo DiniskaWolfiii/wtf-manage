@@ -20,11 +20,13 @@ import {
   Table,
   Text,
   TextInput,
+  Tooltip,
 } from '@mantine/core';
 import {
   IconAward,
   IconDotsVertical,
   IconEdit,
+  IconEyeOff,
   IconPlus,
   IconRefresh,
   IconSearch,
@@ -150,7 +152,11 @@ export function FrCrewSection({
   };
 
   const departmentSelectOptions = useMemo(
-    () => departments.map((d) => ({ value: String(d.id), label: d.name })),
+    () =>
+      departments.map((d) => ({
+        value: String(d.id),
+        label: d.hideFromOrgChart ? `${d.name} (Hidden)` : d.name,
+      })),
     [departments]
   );
 
@@ -569,13 +575,34 @@ export function FrCrewSection({
                         <Table.Td>
                           {u.roles.length > 0 ? (
                             <Group gap={4} wrap="wrap">
-                              {u.roles.map((r) => (
-                                <Pill key={r.departmentId} size="sm">
-                                  {r.position
-                                    ? `${r.departmentName} · ${r.position}`
-                                    : r.departmentName}
-                                </Pill>
-                              ))}
+                              {u.roles.map((r) => {
+                                const label = r.position
+                                  ? `${r.departmentName} · ${r.position}`
+                                  : r.departmentName;
+                                return r.hideFromOrgChart ? (
+                                  <Tooltip
+                                    key={r.departmentId}
+                                    label="Hidden from Org Chart & Crew Dashboard"
+                                    withArrow
+                                  >
+                                    <Pill size="sm">
+                                      <Group
+                                        gap={4}
+                                        wrap="nowrap"
+                                        component="span"
+                                        display="inline-flex"
+                                      >
+                                        <IconEyeOff size={11} style={{ flexShrink: 0 }} />
+                                        <span>{label}</span>
+                                      </Group>
+                                    </Pill>
+                                  </Tooltip>
+                                ) : (
+                                  <Pill key={r.departmentId} size="sm">
+                                    {label}
+                                  </Pill>
+                                );
+                              })}
                             </Group>
                           ) : (
                             <Text size="xs" c="dimmed">

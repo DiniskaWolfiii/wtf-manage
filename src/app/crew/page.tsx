@@ -23,7 +23,7 @@ export default async function CrewPage() {
       fetchKeycloakUser(user.id, accessToken),
       fetchUserCredentials(user.id),
       getPortalSettings(),
-      getCrewRolesForUser(user.id),
+      getCrewRolesForUser(user.id, { includeHidden: false }),
       getCrewSkillsForUser(user.id),
     ]);
   const identityConfig = getIdentityDisplayConfig();

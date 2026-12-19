@@ -12,7 +12,13 @@ export async function GET() {
 
   try {
     const departments = await listDepartments();
-    return NextResponse.json({ departments });
+    const isPortalAdmin = authResult.permissions.includes('admin.portal.manage');
+    return NextResponse.json({
+      departments: departments.map((d) => ({
+        ...d,
+        keycloakGroupId: isPortalAdmin ? d.keycloakGroupId : null,
+      })),
+    });
   } catch (err) {
     console.error('[API] GET /api/fr/departments failed:', (err as Error).message);
     return NextResponse.json({ error: 'Failed to load departments' }, { status: 500 });
@@ -29,6 +35,7 @@ export async function POST(request: Request) {
     const rawBody = (await request.json()) as {
       name?: unknown;
       parentDepartmentId?: unknown;
+      hideFromOrgChart?: unknown;
     };
     const name = sanitizeDepartmentName(rawBody?.name);
     if (!name) {
@@ -60,7 +67,18 @@ export async function POST(request: Request) {
       parentDepartmentId = parent.id;
     }
 
-    const created = await createDepartment(name, parentDepartmentId);
+    let hideFromOrgChart = false;
+    if (rawBody?.hideFromOrgChart !== undefined) {
+      if (typeof rawBody.hideFromOrgChart !== 'boolean') {
+        return NextResponse.json(
+          { error: 'Invalid hideFromOrgChart value' },
+          { status: 400 }
+        );
+      }
+      hideFromOrgChart = rawBody.hideFromOrgChart;
+    }
+
+    const created = await createDepartment(name, parentDepartmentId, hideFromOrgChart);
 
     await recordAuditLog({
       category: 'fr',
@@ -71,7 +89,10 @@ export async function POST(request: Request) {
       targetId: String(created.id),
       targetLabel: created.name,
       summary: `Created department "${created.name}"`,
-      metadata: { parentDepartmentId: created.parentDepartmentId },
+      metadata: {
+        parentDepartmentId: created.parentDepartmentId,
+        hideFromOrgChart: created.hideFromOrgChart,
+      },
     });
 
     return NextResponse.json({ department: created }, { status: 201 });

@@ -6,6 +6,7 @@ export interface DepartmentItem {
   id: number;
   name: string;
   parentDepartmentId: number | null;
+  hideFromOrgChart: boolean;
   keycloakGroupId: string | null;
   keycloakGroupName: string | null;
 }
@@ -13,6 +14,7 @@ export interface DepartmentItem {
 export interface CrewRoleItem {
   departmentId: number;
   departmentName: string;
+  hideFromOrgChart: boolean;
   position: string;
   sortOrder: number;
 }

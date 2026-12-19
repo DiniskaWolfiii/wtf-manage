@@ -980,10 +980,12 @@ export async function removeUserFromGroup(userId: string, groupId: string): Prom
 }
 
 /**
- * Fetch the Keycloak group paths (normalized without leading/trailing slashes)
+ * Fetch the Keycloak group summaries (`id`, `name`, `path`)
  * for a specific user via the Keycloak Admin API.
  */
-export async function fetchUserKeycloakGroups(userId: string): Promise<string[] | null> {
+export async function fetchUserKeycloakGroupSummaries(
+  userId: string
+): Promise<KeycloakGroupSummary[] | null> {
   let baseUrl: string;
   let realm: string;
   try {
@@ -998,33 +1000,70 @@ export async function fetchUserKeycloakGroups(userId: string): Promise<string[] 
     return null;
   }
 
+  const byId = new Map<string, KeycloakGroupSummary>();
+  const pageSize = 100;
+  let first = 0;
+
   try {
-    const res = await fetch(
-      `${baseUrl}/admin/realms/${encodeURIComponent(realm)}/users/${encodeURIComponent(userId)}/groups?briefRepresentation=true&max=200`,
-      {
-        headers: { Authorization: `Bearer ${adminToken}` },
-        cache: 'no-store',
-        signal: AbortSignal.timeout(KEYCLOAK_FETCH_TIMEOUT_MS),
+    for (let page = 0; page < MAX_KEYCLOAK_USER_PAGES; page++) {
+      const res = await fetch(
+        `${baseUrl}/admin/realms/${encodeURIComponent(realm)}/users/${encodeURIComponent(userId)}/groups?briefRepresentation=true&first=${first}&max=${pageSize}`,
+        {
+          headers: { Authorization: `Bearer ${adminToken}` },
+          cache: 'no-store',
+          signal: AbortSignal.timeout(KEYCLOAK_FETCH_TIMEOUT_MS),
+        }
+      );
+
+      if (res.status === 401) {
+        cachedAdminToken = null;
+        return null;
       }
-    );
+      if (!res.ok) {
+        console.warn(`[Keycloak] Failed to fetch user groups: ${res.status}`);
+        return null;
+      }
 
-    if (res.status === 401) {
-      cachedAdminToken = null;
-      return null;
+      const data = (await res.json()) as Array<{ id?: string; name?: string; path?: string }>;
+      for (const g of data) {
+        if (!g.id) continue;
+        const name = (g.name || '').trim();
+        const rawPath = (g.path || (name ? `/${name}` : '')).trim();
+        if (!name && !rawPath) continue;
+        byId.set(g.id, {
+          id: g.id,
+          name: name || rawPath.replace(/^\/+|\/+$/g, ''),
+          path: rawPath || `/${name}`,
+        });
+      }
+
+      if (data.length < pageSize) {
+        return Array.from(byId.values());
+      }
+      first += pageSize;
     }
-    if (!res.ok) {
-      console.warn(`[Keycloak] Failed to fetch user groups: ${res.status}`);
-      return null;
-    }
 
-    const data = (await res.json()) as Array<{ name?: string; path?: string }>;
-    const normalized = data
-      .map((g) => (g.path || g.name || '').trim().replace(/^\/+|\/+$/g, ''))
-      .filter((g) => g.length > 0);
-
-    return Array.from(new Set(normalized));
+    console.warn(`[Keycloak] User group pagination exceeded limit for user ${userId}`);
+    return null;
   } catch (err) {
     console.error('[Keycloak] Error fetching user groups:', err);
     return null;
   }
+}
+
+/**
+ * Fetch the Keycloak group paths (normalized without leading/trailing slashes)
+ * for a specific user via the Keycloak Admin API.
+ */
+export async function fetchUserKeycloakGroups(userId: string): Promise<string[] | null> {
+  const summaries = await fetchUserKeycloakGroupSummaries(userId);
+  if (!summaries) {
+    return null;
+  }
+
+  const normalized = summaries
+    .map((g) => (g.path || g.name || '').trim().replace(/^\/+|\/+$/g, ''))
+    .filter((g) => g.length > 0);
+
+  return Array.from(new Set(normalized));
 }

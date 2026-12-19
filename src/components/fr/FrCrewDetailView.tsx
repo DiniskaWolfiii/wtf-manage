@@ -23,12 +23,14 @@ import {
   TextInput,
   Timeline,
   Title,
+  Tooltip,
 } from '@mantine/core';
 import {
   IconAlertCircle,
   IconArrowLeft,
   IconCheck,
   IconEdit,
+  IconEyeOff,
   IconHistory,
   IconInfoCircle,
   IconPlus,
@@ -244,7 +246,11 @@ export function FrCrewDetailView({
   }, [userId, syncFormFromMaster]);
 
   const departmentSelectOptions = useMemo(
-    () => departments.map((d) => ({ value: String(d.id), label: d.name })),
+    () =>
+      departments.map((d) => ({
+        value: String(d.id),
+        label: d.hideFromOrgChart ? `${d.name} (Hidden)` : d.name,
+      })),
     [departments]
   );
 
@@ -856,9 +862,23 @@ export function FrCrewDetailView({
                       {roles.map((r) => (
                         <Table.Tr key={r.departmentId}>
                           <Table.Td>
-                            <Text size="sm" fw={600}>
-                              {r.departmentName}
-                            </Text>
+                            <Group gap={6} wrap="nowrap">
+                              <Text size="sm" fw={600}>
+                                {r.departmentName}
+                              </Text>
+                              {r.hideFromOrgChart && (
+                                <Tooltip label="Hidden from Org Chart & Crew Dashboard" withArrow>
+                                  <Badge
+                                    size="xs"
+                                    color="gray"
+                                    leftSection={<IconEyeOff size={11} />}
+                                    style={{ flexShrink: 0 }}
+                                  >
+                                    Hidden
+                                  </Badge>
+                                </Tooltip>
+                              )}
+                            </Group>
                             <Text size="xs" c="dimmed">
                               {r.position || 'Crew Member'}
                             </Text>

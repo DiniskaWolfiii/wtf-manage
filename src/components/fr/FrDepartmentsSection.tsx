@@ -12,15 +12,18 @@ import {
   Paper,
   Select,
   Stack,
+  Switch,
   Table,
   Text,
   TextInput,
+  Tooltip,
 } from '@mantine/core';
 import {
   IconArrowDown,
   IconArrowsSort,
   IconArrowUp,
   IconEdit,
+  IconEyeOff,
   IconPlus,
   IconTrash,
 } from '@tabler/icons-react';
@@ -51,11 +54,13 @@ export function FrDepartmentsSection({
   const [newDepartmentParentId, setNewDepartmentParentId] = useState<string | null>(
     null
   );
+  const [newDepartmentHidden, setNewDepartmentHidden] = useState(false);
   const [creatingDepartment, setCreatingDepartment] = useState(false);
 
   const [editDeptTarget, setEditDeptTarget] = useState<DepartmentItem | null>(null);
   const [editDeptName, setEditDeptName] = useState('');
   const [editDeptParentId, setEditDeptParentId] = useState<string | null>(null);
+  const [editDeptHidden, setEditDeptHidden] = useState(false);
   const [savingDeptEdit, setSavingDeptEdit] = useState(false);
 
   const [deleteDeptTarget, setDeleteDeptTarget] = useState<DepartmentItem | null>(
@@ -94,6 +99,7 @@ export function FrDepartmentsSection({
           parentDepartmentId: newDepartmentParentId
             ? Number(newDepartmentParentId)
             : null,
+          hideFromOrgChart: newDepartmentHidden,
         }),
       });
       const data = await res.json();
@@ -106,6 +112,7 @@ export function FrDepartmentsSection({
       }
       setNewDepartmentName('');
       setNewDepartmentParentId(null);
+      setNewDepartmentHidden(false);
       setCreateOpen(false);
       onStatusMessage({
         type: 'success',
@@ -136,6 +143,7 @@ export function FrDepartmentsSection({
         body: JSON.stringify({
           name: trimmed,
           parentDepartmentId: editDeptParentId ? Number(editDeptParentId) : null,
+          hideFromOrgChart: editDeptHidden,
         }),
       });
       const data = await res.json();
@@ -335,9 +343,23 @@ export function FrDepartmentsSection({
                     return (
                       <Table.Tr key={dept.id}>
                         <Table.Td>
-                          <Text size="sm" fw={600}>
-                            {dept.name}
-                          </Text>
+                          <Group gap="xs" wrap="nowrap">
+                            <Text size="sm" fw={600}>
+                              {dept.name}
+                            </Text>
+                            {dept.hideFromOrgChart && (
+                              <Tooltip label="Hidden from Org Chart & Crew Dashboard" withArrow>
+                                <Badge
+                                  size="xs"
+                                  color="gray"
+                                  leftSection={<IconEyeOff size={11} />}
+                                  style={{ flexShrink: 0 }}
+                                >
+                                  Hidden
+                                </Badge>
+                              </Tooltip>
+                            )}
+                          </Group>
                         </Table.Td>
                         <Table.Td>
                           {parentName ? (
@@ -387,6 +409,7 @@ export function FrDepartmentsSection({
                                       ? String(dept.parentDepartmentId)
                                       : null
                                   );
+                                  setEditDeptHidden(dept.hideFromOrgChart);
                                 }}
                               >
                                 <IconEdit size={14} />
@@ -439,6 +462,12 @@ export function FrDepartmentsSection({
               clearable
               searchable
             />
+            <Switch
+              label="Hide from Org Chart & Crew Dashboard"
+              description="For access-only groups (e.g. Deputies) that should not appear publicly to crew."
+              checked={newDepartmentHidden}
+              onChange={(e) => setNewDepartmentHidden(e.currentTarget.checked)}
+            />
             <Group justify="flex-end" gap="xs">
               <Button
                 variant="default"
@@ -485,6 +514,12 @@ export function FrDepartmentsSection({
               onChange={setEditDeptParentId}
               clearable
               searchable
+            />
+            <Switch
+              label="Hide from Org Chart & Crew Dashboard"
+              description="For access-only groups (e.g. Deputies) that should not appear publicly to crew."
+              checked={editDeptHidden}
+              onChange={(e) => setEditDeptHidden(e.currentTarget.checked)}
             />
             <Group justify="flex-end" gap="xs">
               <Button

@@ -13,14 +13,16 @@ import {
   Stack,
   Table,
   Text,
+  Tooltip,
 } from '@mantine/core';
-import { IconAlertCircle, IconRefresh } from '@tabler/icons-react';
+import { IconAlertCircle, IconEyeOff, IconRefresh } from '@tabler/icons-react';
 import { notifySuccess } from '@/lib/notify';
 import { InfoTooltip } from '@/components/ui/InfoTooltip';
 
 interface AdminDepartmentRow {
   id: number;
   name: string;
+  hideFromOrgChart?: boolean;
   keycloakGroupId: string | null;
   keycloakGroupName: string | null;
   memberCount: number;
@@ -233,8 +235,20 @@ export function AdminDepartmentMapping() {
                           <Text size="sm" fw={600}>
                             {dept.name}
                           </Text>
+                          {dept.hideFromOrgChart && (
+                            <Tooltip label="Hidden from Org Chart & Crew Dashboard" withArrow>
+                              <Badge
+                                size="xs"
+                                color="gray"
+                                leftSection={<IconEyeOff size={11} />}
+                                style={{ flexShrink: 0 }}
+                              >
+                                Hidden
+                              </Badge>
+                            </Tooltip>
+                          )}
                           {!dept.keycloakGroupName && (
-                            <Badge size="xs" color="yellow">
+                            <Badge size="xs" color="yellow" style={{ flexShrink: 0 }}>
                               Unlinked
                             </Badge>
                           )}

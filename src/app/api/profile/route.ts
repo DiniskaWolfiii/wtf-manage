@@ -42,7 +42,8 @@ export async function GET() {
     email: session.user.email || '',
     nickname: (session.user as unknown as { username?: string }).username || session.user.name || 'User',
     telegram: '',
-    species: 'Other',
+    species: '',
+    languages: [],
     pronouns: '',
     phone: '',
     street: '',
@@ -99,6 +100,20 @@ export async function PUT(req: Request) {
 
       const changedFields: string[] = [];
       for (const [key, nextVal] of Object.entries(sanitizedBody)) {
+        if (Array.isArray(nextVal)) {
+          const prevArr = Array.isArray(
+            (previousProfile as unknown as Record<string, unknown> | null)?.[key]
+          )
+            ? ((previousProfile as unknown as Record<string, unknown>)[key] as string[])
+            : [];
+          const nextArr = nextVal as string[];
+          const sameLength = prevArr.length === nextArr.length;
+          const sameItems = sameLength && prevArr.every((v, idx) => v === nextArr[idx]);
+          if (!sameItems) {
+            changedFields.push(key);
+          }
+          continue;
+        }
         if (typeof nextVal !== 'string') continue;
         const prevVal = previousProfile
           ? String((previousProfile as unknown as Record<string, unknown>)[key] ?? '')

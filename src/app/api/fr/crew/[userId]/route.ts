@@ -4,6 +4,7 @@ import {
   deleteAllUserCrewAssignments,
   getCrewRolesForUser,
   getMappedGroupIdsForUser,
+  listAllMappedDepartmentGroupIds,
   listDepartments,
   replaceUserCrewAssignments,
 } from '@/lib/crew';
@@ -18,7 +19,7 @@ import {
 import {
   addUserToGroup,
   fetchKeycloakUser,
-  fetchUserKeycloakGroups,
+  fetchUserKeycloakGroupSummaries,
   getGroupMemberIds,
   getKeycloakGroupByName,
   listKeycloakGroups,
@@ -169,6 +170,7 @@ export async function GET(
           nickname: masterProfile!.nickname || masterProfile!.username,
           telegram: masterProfile!.telegram,
           species: masterProfile!.species,
+          languages: masterProfile!.languages,
           pronouns: masterProfile!.pronouns,
           phone: masterProfile!.phone,
           street: '',
@@ -264,6 +266,7 @@ export async function POST(
         nickname: userId,
         telegram: '',
         species: '',
+        languages: [],
         pronouns: '',
         phone: '',
         street: '',
@@ -432,9 +435,26 @@ export async function PUT(
       }
     }
 
+    const groupsPendingRemoval = Array.from(previousGroupIds).filter(
+      (groupId) => !nextGroupIds.has(groupId)
+    );
     const removedGroups: string[] = [];
-    for (const groupId of previousGroupIds) {
-      if (!nextGroupIds.has(groupId)) {
+    if (groupsPendingRemoval.length > 0) {
+      const kcGroupsForRemoval = await listKeycloakGroups();
+      if (!kcGroupsForRemoval) {
+        await Promise.allSettled(addedGroups.map((gid) => removeUserFromGroup(userId, gid)));
+        return NextResponse.json(
+          { error: 'Failed to verify Keycloak groups before removal' },
+          { status: 502 }
+        );
+      }
+      const kcGroupByIdForRemoval = new Map(kcGroupsForRemoval.map((g) => [g.id, g]));
+
+      for (const groupId of groupsPendingRemoval) {
+        const kcGroup = kcGroupByIdForRemoval.get(groupId);
+        if (kcGroup && (await isPrivilegedPortalGroup([kcGroup.path, kcGroup.name]))) {
+          continue;
+        }
         const removed = await removeUserFromGroup(userId, groupId);
         if (!removed) {
           await Promise.allSettled([
@@ -660,9 +680,17 @@ export async function DELETE(
       );
     }
 
-    const [crewGroup, mappedGroupIds, previousRoles] = await Promise.all([
+    const [
+      crewGroup,
+      assignedMappedGroupIds,
+      allDepartmentMappedGroupIds,
+      userKcGroups,
+      previousRoles,
+    ] = await Promise.all([
       getKeycloakGroupByName(crewGroupIdentifier),
       getMappedGroupIdsForUser(userId),
+      listAllMappedDepartmentGroupIds(),
+      fetchUserKeycloakGroupSummaries(userId),
       getCrewRolesForUser(userId),
     ]);
 
@@ -687,19 +715,65 @@ export async function DELETE(
       );
     }
 
+    if (!userKcGroups) {
+      return NextResponse.json(
+        { error: 'Failed to verify target user groups in Keycloak' },
+        { status: 502 }
+      );
+    }
+
+    const targetGroupIdentifiers = userKcGroups
+      .flatMap((g) => [g.path, g.name])
+      .filter((g): g is string => Boolean(g && g.trim()));
+
     const isPortalAdmin = authResult.permissions.includes('admin.portal.manage');
     if (!isPortalAdmin) {
-      const targetGroups = await fetchUserKeycloakGroups(userId);
-      if (!targetGroups) {
-        return NextResponse.json(
-          { error: 'Failed to verify target user permissions in Keycloak' },
-          { status: 502 }
-        );
-      }
-      if (await isPrivilegedPortalGroup(targetGroups)) {
+      if (await isPrivilegedPortalGroup(targetGroupIdentifiers)) {
         return NextResponse.json(
           { error: 'Privileged portal administrators can only be offboarded by an administrator' },
           { status: 403 }
+        );
+      }
+    }
+
+    // Fail-safe offboarding: remove all groups mapped to the user's DB assignments,
+    // PLUS any other department-mapped Keycloak groups the user currently holds in Keycloak
+    // (e.g. manually granted department groups), while never removing privileged portal admin groups.
+    // `wtf-crew` is removed LAST so transient Keycloak errors leave offboarding cleanly retryable.
+    const assignedSet = new Set(assignedMappedGroupIds);
+    const allMappedDeptSet = new Set(allDepartmentMappedGroupIds);
+    const userKcGroupById = new Map(userKcGroups.map((g) => [g.id, g]));
+    const groupsToRemove = new Set<string>();
+    const extraMappedGroups: Array<{ id: string; name: string }> = [];
+
+    for (const groupId of assignedMappedGroupIds) {
+      if (groupId === crewGroup.id) continue;
+      const kcGroup = userKcGroupById.get(groupId);
+      if (!kcGroup) continue;
+      if (await isPrivilegedPortalGroup([kcGroup.path, kcGroup.name])) {
+        continue;
+      }
+      groupsToRemove.add(groupId);
+    }
+
+    for (const kcGroup of userKcGroups) {
+      if (kcGroup.id === crewGroup.id) continue;
+      if (!allMappedDeptSet.has(kcGroup.id)) continue;
+      if (await isPrivilegedPortalGroup([kcGroup.path, kcGroup.name])) {
+        continue;
+      }
+      if (!assignedSet.has(kcGroup.id)) {
+        extraMappedGroups.push({ id: kcGroup.id, name: kcGroup.name });
+      }
+      groupsToRemove.add(kcGroup.id);
+    }
+
+    for (const groupId of groupsToRemove) {
+      const removedGroup = await removeUserFromGroup(userId, groupId);
+      if (!removedGroup) {
+        return NextResponse.json(
+          { error: 'Failed to remove mapped department group in Keycloak' },
+          { status: 502 }
         );
       }
     }
@@ -712,16 +786,6 @@ export async function DELETE(
       );
     }
 
-    for (const groupId of mappedGroupIds) {
-      const removedGroup = await removeUserFromGroup(userId, groupId);
-      if (!removedGroup) {
-        return NextResponse.json(
-          { error: 'Failed to remove mapped department group in Keycloak' },
-          { status: 502 }
-        );
-      }
-    }
-
     // Immediately terminate active Keycloak SSO sessions so revoked crew permissions take effect right away
     const sessionsRevoked = await logoutKeycloakUser(userId);
     if (!sessionsRevoked) {
@@ -730,6 +794,7 @@ export async function DELETE(
 
     const targetProfile = await fetchKeycloakUser(userId);
     const targetLabel = targetProfile?.username || userId;
+    const removedExtraMappedGroupNames = extraMappedGroups.map((g) => g.name);
 
     await Promise.all([
       deleteAllUserCrewAssignments(userId),
@@ -739,7 +804,8 @@ export async function DELETE(
         actorUserId: authResult.userId,
         actorUsername: authResult.username,
         metadata: {
-          removedMappedGroupCount: mappedGroupIds.length,
+          removedMappedGroupCount: groupsToRemove.size,
+          removedExtraMappedGroups: removedExtraMappedGroupNames,
           sessionsRevoked,
           previousRoles: previousRoles.map((r) => ({
             departmentName: r.departmentName,
@@ -760,7 +826,8 @@ export async function DELETE(
       targetLabel,
       summary: `Offboarded "${targetLabel}" from Crew (removed wtf-crew, assignments & SSO sessions)`,
       metadata: {
-        removedMappedGroupCount: mappedGroupIds.length,
+        removedMappedGroupCount: groupsToRemove.size,
+        removedExtraMappedGroups: removedExtraMappedGroupNames,
         sessionsRevoked,
         reason,
       },

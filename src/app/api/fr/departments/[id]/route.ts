@@ -7,7 +7,8 @@ import {
   updateDepartment,
   wouldCreateDepartmentCycle,
 } from '@/lib/crew';
-import { removeUserFromGroup } from '@/lib/keycloak';
+import { listKeycloakGroups, removeUserFromGroup } from '@/lib/keycloak';
+import { isPrivilegedPortalGroup } from '@/lib/permissions';
 import { requireSessionPermission } from '@/lib/server-auth';
 import { sanitizeDepartmentName } from '@/lib/validation';
 
@@ -35,9 +36,14 @@ export async function PATCH(
     const rawBody = (await request.json()) as {
       name?: unknown;
       parentDepartmentId?: unknown;
+      hideFromOrgChart?: unknown;
     };
 
-    const updates: { name?: string; parentDepartmentId?: number | null } = {};
+    const updates: {
+      name?: string;
+      parentDepartmentId?: number | null;
+      hideFromOrgChart?: boolean;
+    } = {};
 
     if (rawBody?.name !== undefined) {
       const name = sanitizeDepartmentName(rawBody.name);
@@ -82,7 +88,21 @@ export async function PATCH(
       }
     }
 
-    if (updates.name === undefined && updates.parentDepartmentId === undefined) {
+    if (rawBody?.hideFromOrgChart !== undefined) {
+      if (typeof rawBody.hideFromOrgChart !== 'boolean') {
+        return NextResponse.json(
+          { error: 'Invalid hideFromOrgChart value' },
+          { status: 400 }
+        );
+      }
+      updates.hideFromOrgChart = rawBody.hideFromOrgChart;
+    }
+
+    if (
+      updates.name === undefined &&
+      updates.parentDepartmentId === undefined &&
+      updates.hideFromOrgChart === undefined
+    ) {
       return NextResponse.json({ error: 'No valid update fields provided' }, { status: 400 });
     }
 
@@ -103,7 +123,13 @@ export async function PATCH(
       metadata: updates,
     });
 
-    return NextResponse.json({ department: updated });
+    const isPortalAdmin = authResult.permissions.includes('admin.portal.manage');
+    return NextResponse.json({
+      department: {
+        ...updated,
+        keycloakGroupId: isPortalAdmin ? updated.keycloakGroupId : null,
+      },
+    });
   } catch (err) {
     const mysqlErr = err as { code?: string; message?: string };
     if (mysqlErr.code === 'ER_DUP_ENTRY') {
@@ -139,14 +165,29 @@ export async function DELETE(
     }
 
     if (dept.keycloakGroupId) {
-      const memberIds = await getDepartmentMemberIdsExclusiveToGroup(id, dept.keycloakGroupId);
-      for (const userId of memberIds) {
-        const removed = await removeUserFromGroup(userId, dept.keycloakGroupId);
-        if (!removed) {
-          return NextResponse.json(
-            { error: 'Failed to remove members from mapped Keycloak group' },
-            { status: 502 }
-          );
+      const kcGroups = await listKeycloakGroups();
+      if (!kcGroups) {
+        return NextResponse.json(
+          { error: 'Failed to verify mapped Keycloak group before deletion' },
+          { status: 502 }
+        );
+      }
+      const kcGroup = kcGroups.find((g) => g.id === dept.keycloakGroupId);
+      const candidates = [
+        kcGroup?.path ?? '',
+        kcGroup?.name ?? '',
+        dept.keycloakGroupName ?? '',
+      ].filter(Boolean);
+      if (!(await isPrivilegedPortalGroup(candidates))) {
+        const memberIds = await getDepartmentMemberIdsExclusiveToGroup(id, dept.keycloakGroupId);
+        for (const userId of memberIds) {
+          const removed = await removeUserFromGroup(userId, dept.keycloakGroupId);
+          if (!removed) {
+            return NextResponse.json(
+              { error: 'Failed to remove members from mapped Keycloak group' },
+              { status: 502 }
+            );
+          }
         }
       }
     }

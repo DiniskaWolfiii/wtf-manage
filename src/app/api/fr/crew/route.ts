@@ -67,13 +67,20 @@ export async function GET() {
 
     const assignmentsByUser = new Map<
       string,
-      Array<{ departmentId: number; departmentName: string; position: string; sortOrder: number }>
+      Array<{
+        departmentId: number;
+        departmentName: string;
+        hideFromOrgChart: boolean;
+        position: string;
+        sortOrder: number;
+      }>
     >();
     for (const a of assignments) {
       const list = assignmentsByUser.get(a.userId) ?? [];
       list.push({
         departmentId: a.departmentId,
         departmentName: a.departmentName,
+        hideFromOrgChart: a.hideFromOrgChart,
         position: a.position,
         sortOrder: a.sortOrder,
       });

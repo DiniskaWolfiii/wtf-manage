@@ -5,6 +5,7 @@ export interface Department {
   id: number;
   name: string;
   parentDepartmentId: number | null;
+  hideFromOrgChart: boolean;
   keycloakGroupId: string | null;
   keycloakGroupName: string | null;
 }
@@ -12,6 +13,7 @@ export interface Department {
 export interface UserCrewRole {
   departmentId: number;
   departmentName: string;
+  hideFromOrgChart: boolean;
   position: string;
   sortOrder: number;
 }
@@ -25,6 +27,7 @@ interface DepartmentRow extends RowDataPacket {
   id: number;
   name: string;
   parent_department_id: number | null;
+  hide_from_org_chart: number;
   keycloak_group_id: string | null;
   keycloak_group_name: string | null;
 }
@@ -34,6 +37,7 @@ interface CrewAssignmentRow extends RowDataPacket {
   user_id: string;
   department_id: number;
   department_name: string;
+  hide_from_org_chart: number;
   position: string;
   sort_order: number;
 }
@@ -47,15 +51,15 @@ interface UserIdRow extends RowDataPacket {
 }
 
 const globalForCrew = globalThis as unknown as {
-  crewTablesV3Ready?: Promise<void>;
+  crewTablesV4Ready?: Promise<void>;
 };
 
 /**
  * Ensures the `departments` and `crew_assignments` tables exist in the `wtf_manage` database.
  */
 export async function ensureCrewTables(): Promise<void> {
-  if (!globalForCrew.crewTablesV3Ready) {
-    globalForCrew.crewTablesV3Ready = (async () => {
+  if (!globalForCrew.crewTablesV4Ready) {
+    globalForCrew.crewTablesV4Ready = (async () => {
       try {
         await ensureDatabaseExists();
       } catch (err) {
@@ -68,6 +72,7 @@ export async function ensureCrewTables(): Promise<void> {
           id INT AUTO_INCREMENT PRIMARY KEY,
           name VARCHAR(80) NOT NULL UNIQUE,
           parent_department_id INT NULL,
+          hide_from_org_chart TINYINT(1) NOT NULL DEFAULT 0,
           keycloak_group_id VARCHAR(64) NULL,
           keycloak_group_name VARCHAR(120) NULL,
           created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
@@ -90,6 +95,18 @@ export async function ensureCrewTables(): Promise<void> {
           ADD CONSTRAINT fk_departments_parent
             FOREIGN KEY (parent_department_id) REFERENCES departments(id)
             ON DELETE SET NULL
+        `);
+      }
+
+      // Idempotent migration for existing tables created before hide_from_org_chart existed
+      const [hideColRows] = await pool.query<RowDataPacket[]>(
+        `SELECT COLUMN_NAME FROM INFORMATION_SCHEMA.COLUMNS
+         WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'departments' AND COLUMN_NAME = 'hide_from_org_chart'`
+      );
+      if (hideColRows.length === 0) {
+        await pool.query(`
+          ALTER TABLE departments
+          ADD COLUMN hide_from_org_chart TINYINT(1) NOT NULL DEFAULT 0 AFTER parent_department_id
         `);
       }
 
@@ -122,11 +139,11 @@ export async function ensureCrewTables(): Promise<void> {
         `);
       }
     })().catch((err) => {
-      globalForCrew.crewTablesV3Ready = undefined;
+      globalForCrew.crewTablesV4Ready = undefined;
       throw err;
     });
   }
-  return globalForCrew.crewTablesV3Ready;
+  return globalForCrew.crewTablesV4Ready;
 }
 
 function mapDepartmentRow(row: DepartmentRow): Department {
@@ -134,6 +151,7 @@ function mapDepartmentRow(row: DepartmentRow): Department {
     id: row.id,
     name: row.name,
     parentDepartmentId: row.parent_department_id ?? null,
+    hideFromOrgChart: Boolean(row.hide_from_org_chart),
     keycloakGroupId: row.keycloak_group_id ?? null,
     keycloakGroupName: row.keycloak_group_name ?? null,
   };
@@ -143,7 +161,7 @@ export async function listDepartments(): Promise<Department[]> {
   await ensureCrewTables();
   const pool = getPool();
   const [rows] = await pool.query<DepartmentRow[]>(
-    'SELECT id, name, parent_department_id, keycloak_group_id, keycloak_group_name FROM departments ORDER BY name ASC'
+    'SELECT id, name, parent_department_id, hide_from_org_chart, keycloak_group_id, keycloak_group_name FROM departments ORDER BY name ASC'
   );
   return rows.map(mapDepartmentRow);
 }
@@ -152,7 +170,7 @@ export async function getDepartmentById(id: number): Promise<Department | null> 
   await ensureCrewTables();
   const pool = getPool();
   const [rows] = await pool.execute<DepartmentRow[]>(
-    'SELECT id, name, parent_department_id, keycloak_group_id, keycloak_group_name FROM departments WHERE id = ? LIMIT 1',
+    'SELECT id, name, parent_department_id, hide_from_org_chart, keycloak_group_id, keycloak_group_name FROM departments WHERE id = ? LIMIT 1',
     [id]
   );
   return rows[0] ? mapDepartmentRow(rows[0]) : null;
@@ -160,18 +178,20 @@ export async function getDepartmentById(id: number): Promise<Department | null> 
 
 export async function createDepartment(
   name: string,
-  parentDepartmentId: number | null = null
+  parentDepartmentId: number | null = null,
+  hideFromOrgChart = false
 ): Promise<Department> {
   await ensureCrewTables();
   const pool = getPool();
   const [result] = await pool.execute<ResultSetHeader>(
-    'INSERT INTO departments (name, parent_department_id) VALUES (?, ?)',
-    [name, parentDepartmentId]
+    'INSERT INTO departments (name, parent_department_id, hide_from_org_chart) VALUES (?, ?, ?)',
+    [name, parentDepartmentId, hideFromOrgChart ? 1 : 0]
   );
   return {
     id: result.insertId,
     name,
     parentDepartmentId,
+    hideFromOrgChart,
     keycloakGroupId: null,
     keycloakGroupName: null,
   };
@@ -201,7 +221,7 @@ export async function wouldCreateDepartmentCycle(
 
 export async function updateDepartment(
   id: number,
-  updates: { name?: string; parentDepartmentId?: number | null }
+  updates: { name?: string; parentDepartmentId?: number | null; hideFromOrgChart?: boolean }
 ): Promise<Department | null> {
   await ensureCrewTables();
   const pool = getPool();
@@ -215,6 +235,10 @@ export async function updateDepartment(
   if (updates.parentDepartmentId !== undefined) {
     fields.push('parent_department_id = ?');
     values.push(updates.parentDepartmentId);
+  }
+  if (updates.hideFromOrgChart !== undefined) {
+    fields.push('hide_from_org_chart = ?');
+    values.push(updates.hideFromOrgChart ? 1 : 0);
   }
   if (fields.length === 0) {
     return getDepartmentById(id);
@@ -258,20 +282,26 @@ export async function updateDepartmentKeycloakMapping(
   return getDepartmentById(id);
 }
 
-export async function getCrewRolesForUser(userId: string): Promise<UserCrewRole[]> {
+export async function getCrewRolesForUser(
+  userId: string,
+  options?: { includeHidden?: boolean }
+): Promise<UserCrewRole[]> {
   await ensureCrewTables();
   const pool = getPool();
+  const includeHidden = options?.includeHidden !== false;
+  const hiddenFilter = includeHidden ? '' : ' AND d.hide_from_org_chart = 0';
   const [rows] = await pool.execute<CrewAssignmentRow[]>(
-    `SELECT ca.department_id, d.name AS department_name, ca.position, ca.sort_order
+    `SELECT ca.department_id, d.name AS department_name, d.hide_from_org_chart, ca.position, ca.sort_order
      FROM crew_assignments ca
      INNER JOIN departments d ON d.id = ca.department_id
-     WHERE ca.user_id = ?
+     WHERE ca.user_id = ?${hiddenFilter}
      ORDER BY d.name ASC`,
     [userId]
   );
   return rows.map((row) => ({
     departmentId: row.department_id,
     departmentName: row.department_name,
+    hideFromOrgChart: Boolean(row.hide_from_org_chart),
     position: row.position,
     sortOrder: row.sort_order ?? 0,
   }));
@@ -281,7 +311,7 @@ export async function listAllCrewAssignments(): Promise<CrewAssignment[]> {
   await ensureCrewTables();
   const pool = getPool();
   const [rows] = await pool.query<CrewAssignmentRow[]>(
-    `SELECT ca.id, ca.user_id, ca.department_id, d.name AS department_name, ca.position, ca.sort_order
+    `SELECT ca.id, ca.user_id, ca.department_id, d.name AS department_name, d.hide_from_org_chart, ca.position, ca.sort_order
      FROM crew_assignments ca
      INNER JOIN departments d ON d.id = ca.department_id
      ORDER BY d.name ASC, ca.sort_order ASC, ca.id ASC`
@@ -291,6 +321,7 @@ export async function listAllCrewAssignments(): Promise<CrewAssignment[]> {
     userId: row.user_id,
     departmentId: row.department_id,
     departmentName: row.department_name,
+    hideFromOrgChart: Boolean(row.hide_from_org_chart),
     position: row.position,
     sortOrder: row.sort_order ?? 0,
   }));
@@ -343,6 +374,21 @@ export async function getMappedGroupIdsForUser(userId: string): Promise<string[]
      INNER JOIN departments d ON d.id = ca.department_id
      WHERE ca.user_id = ? AND d.keycloak_group_id IS NOT NULL AND d.keycloak_group_id != ''`,
     [userId]
+  );
+  return rows.map((r) => r.keycloak_group_id);
+}
+
+/**
+ * Returns all distinct Keycloak group IDs currently mapped to any department in `departments`.
+ * Used during fail-safe offboarding to ensure manually assigned department groups are also revoked.
+ */
+export async function listAllMappedDepartmentGroupIds(): Promise<string[]> {
+  await ensureCrewTables();
+  const pool = getPool();
+  const [rows] = await pool.query<GroupIdRow[]>(
+    `SELECT DISTINCT keycloak_group_id
+     FROM departments
+     WHERE keycloak_group_id IS NOT NULL AND keycloak_group_id != ''`
   );
   return rows.map((r) => r.keycloak_group_id);
 }

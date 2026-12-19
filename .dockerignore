@@ -8,3 +8,5 @@ node_modules
 .agents
 mockup.html
 deploy
+dev
+docker-compose*.yml

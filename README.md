@@ -19,22 +19,29 @@
 
 ## Local Development
 
+Local development runs against an isolated Docker Compose stack (Keycloak `winterfur-dev`, MySQL 8, local RustFS S3) with no connection to Test or Production. See [dev/README.md](dev/README.md) for the full guide.
+
 1. **Install dependencies:**
    ```bash
    npm install
    ```
 
-2. **Copy environment variables:**
+2. **Start local dev infrastructure (Keycloak, MySQL, S3):**
    ```bash
-   cp .env.example .env.local
+   docker compose -f docker-compose.dev.yml up -d
    ```
 
-3. **Start development server:**
+3. **Copy local dev environment variables:**
+   ```bash
+   cp .env.dev.example .env.local
+   ```
+
+4. **Start development server:**
    ```bash
    npm run dev
    ```
 
-Open [http://localhost:3000](http://localhost:3000) in your browser.
+Open [http://localhost:3000](http://localhost:3000) in your browser and sign in with `admin` / `admin`.
 
 ---
 

@@ -1,6 +1,7 @@
 import type { ResultSetHeader, RowDataPacket } from 'mysql2/promise';
 import { ensureDatabaseExists, getPool } from '@/lib/db';
 import type { MinimalKeycloakUser, UserProfileData } from '@/lib/keycloak';
+import { normalizeLanguages, normalizeSpecies } from '@/lib/profile-options';
 import { getSafeAvatarUrl } from '@/lib/validation';
 
 export type CrewStatus = 'active' | 'on_leave' | 'offboarded';
@@ -29,6 +30,7 @@ export interface CrewProfile {
   telegram: string;
   pronouns: string;
   species: string;
+  languages: string[];
   phone: string;
   lastSyncedAt: string | null;
   internalNotes: string;
@@ -64,6 +66,7 @@ interface CrewProfileRow extends RowDataPacket {
   telegram: string;
   pronouns: string;
   species: string;
+  languages: unknown;
   phone: string;
   last_synced_at: Date | string | null;
   internal_notes: string | null;
@@ -89,7 +92,7 @@ interface FirstPromoteRow extends RowDataPacket {
 }
 
 const globalForCrewProfiles = globalThis as unknown as {
-  crewProfileTablesReady?: Promise<void>;
+  crewProfileTablesV2Ready?: Promise<void>;
 };
 
 function toIsoString(val: Date | string | null | undefined): string | null {
@@ -129,6 +132,10 @@ function parseMetadata(raw: unknown): Record<string, unknown> | null {
   return null;
 }
 
+function serializeLanguages(langs?: string[]): string {
+  return JSON.stringify(normalizeLanguages(langs));
+}
+
 function mapCrewProfileRow(row: CrewProfileRow): CrewProfile {
   return {
     userId: row.user_id,
@@ -144,7 +151,8 @@ function mapCrewProfileRow(row: CrewProfileRow): CrewProfile {
     avatarUrl: getSafeAvatarUrl(row.avatar_url ?? undefined) ?? undefined,
     telegram: row.telegram ?? '',
     pronouns: row.pronouns ?? '',
-    species: row.species ?? '',
+    species: normalizeSpecies(row.species),
+    languages: normalizeLanguages(row.languages),
     phone: row.phone ?? '',
     lastSyncedAt: toIsoString(row.last_synced_at),
     internalNotes: row.internal_notes ?? '',
@@ -172,8 +180,8 @@ function mapLifecycleEventRow(row: CrewLifecycleEventRow): CrewLifecycleEvent {
  * Ensures `crew_profiles` and `crew_lifecycle_events` tables exist in `wtf_manage`.
  */
 export async function ensureCrewProfileTables(): Promise<void> {
-  if (!globalForCrewProfiles.crewProfileTablesReady) {
-    globalForCrewProfiles.crewProfileTablesReady = (async () => {
+  if (!globalForCrewProfiles.crewProfileTablesV2Ready) {
+    globalForCrewProfiles.crewProfileTablesV2Ready = (async () => {
       try {
         await ensureDatabaseExists();
       } catch (err) {
@@ -197,6 +205,7 @@ export async function ensureCrewProfileTables(): Promise<void> {
           telegram VARCHAR(120) NOT NULL DEFAULT '',
           pronouns VARCHAR(60) NOT NULL DEFAULT '',
           species VARCHAR(80) NOT NULL DEFAULT '',
+          languages JSON NULL,
           phone VARCHAR(60) NOT NULL DEFAULT '',
           last_synced_at DATETIME NULL,
           internal_notes TEXT NULL,
@@ -207,6 +216,18 @@ export async function ensureCrewProfileTables(): Promise<void> {
           INDEX idx_crew_profiles_username (username)
         ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci
       `);
+
+      // Idempotent migration for existing crew_profiles tables created before `languages` existed
+      const [langColRows] = await pool.query<RowDataPacket[]>(
+        `SELECT COLUMN_NAME FROM INFORMATION_SCHEMA.COLUMNS
+         WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'crew_profiles' AND COLUMN_NAME = 'languages'`
+      );
+      if (langColRows.length === 0) {
+        await pool.query(`
+          ALTER TABLE crew_profiles
+          ADD COLUMN languages JSON NULL AFTER species
+        `);
+      }
 
       await pool.query(`
         CREATE TABLE IF NOT EXISTS crew_lifecycle_events (
@@ -226,11 +247,11 @@ export async function ensureCrewProfileTables(): Promise<void> {
         ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci
       `);
     })().catch((err) => {
-      globalForCrewProfiles.crewProfileTablesReady = undefined;
+      globalForCrewProfiles.crewProfileTablesV2Ready = undefined;
       throw err;
     });
   }
-  return globalForCrewProfiles.crewProfileTablesReady;
+  return globalForCrewProfiles.crewProfileTablesV2Ready;
 }
 
 export async function getCrewProfile(userId: string): Promise<CrewProfile | null> {
@@ -318,8 +339,8 @@ export async function upsertCrewProfileOnPromote(
       `INSERT INTO crew_profiles
          (user_id, status, joined_at, offboarded_at, offboard_reason,
           username, first_name, last_name, nickname, email, avatar_url,
-          telegram, pronouns, species, phone, last_synced_at, updated_by)
-       VALUES (?, 'active', ?, NULL, NULL, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+          telegram, pronouns, species, languages, phone, last_synced_at, updated_by)
+       VALUES (?, 'active', ?, NULL, NULL, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       [
         profile.id,
         nowMysql,
@@ -331,7 +352,8 @@ export async function upsertCrewProfileOnPromote(
         safeAvatar,
         profile.telegram || '',
         profile.pronouns || '',
-        profile.species || '',
+        normalizeSpecies(profile.species),
+        serializeLanguages(profile.languages),
         profile.phone || '',
         nowMysql,
         actor.userId,
@@ -370,6 +392,7 @@ export async function upsertCrewProfileOnPromote(
          telegram = ?,
          pronouns = ?,
          species = ?,
+         languages = ?,
          phone = ?,
          last_synced_at = ?,
          updated_by = ?
@@ -384,7 +407,8 @@ export async function upsertCrewProfileOnPromote(
       safeAvatar,
       profile.telegram || '',
       profile.pronouns || '',
-      profile.species || '',
+      normalizeSpecies(profile.species),
+      serializeLanguages(profile.languages),
       profile.phone || '',
       nowMysql,
       actor.userId,
@@ -441,8 +465,8 @@ export async function markCrewProfileOffboarded(
       `INSERT INTO crew_profiles
          (user_id, status, joined_at, offboarded_at, offboard_reason,
           username, first_name, last_name, nickname, email, avatar_url,
-          telegram, pronouns, species, phone, last_synced_at, updated_by)
-       VALUES (?, 'offboarded', NULL, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+          telegram, pronouns, species, languages, phone, last_synced_at, updated_by)
+       VALUES (?, 'offboarded', NULL, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       [
         userId,
         nowMysql,
@@ -455,7 +479,8 @@ export async function markCrewProfileOffboarded(
         getSafeAvatarUrl(fb?.avatarUrl) ?? null,
         fb?.telegram || '',
         fb?.pronouns || '',
-        fb?.species || '',
+        normalizeSpecies(fb?.species),
+        serializeLanguages(fb?.languages),
         fb?.phone || '',
         nowMysql,
         options.actorUserId ?? null,
@@ -506,6 +531,7 @@ export async function refreshCrewProfileKeycloakSnapshot(
          telegram = ?,
          pronouns = ?,
          species = ?,
+         languages = ?,
          phone = ?,
          last_synced_at = ?
      WHERE user_id = ?`,
@@ -518,7 +544,8 @@ export async function refreshCrewProfileKeycloakSnapshot(
       safeAvatar,
       profile.telegram || '',
       profile.pronouns || '',
-      profile.species || '',
+      normalizeSpecies(profile.species),
+      serializeLanguages(profile.languages),
       profile.phone || '',
       nowMysql,
       profile.id,
@@ -556,6 +583,7 @@ export async function syncKeycloakSnapshotIfExists(
            telegram = ?,
            pronouns = ?,
            species = ?,
+           languages = ?,
            phone = ?,
            last_synced_at = ?
        WHERE user_id = ?`,
@@ -567,7 +595,8 @@ export async function syncKeycloakSnapshotIfExists(
         safeAvatar,
         patch.telegram ?? existing.telegram,
         patch.pronouns ?? existing.pronouns,
-        patch.species ?? existing.species,
+        normalizeSpecies(patch.species ?? existing.species),
+        serializeLanguages(patch.languages ?? existing.languages),
         patch.phone ?? existing.phone,
         nowMysql,
         userId,

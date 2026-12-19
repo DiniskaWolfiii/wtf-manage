@@ -28,8 +28,14 @@ export async function GET() {
       });
     }
 
-    // Only hit Keycloak if any assigned crew member does not yet have a cached master profile
-    const hasMissingProfile = assignments.some((a) => !userMap.has(a.userId));
+    const deptById = new Map(departments.map((d) => [d.id, d]));
+    const visibleAssignments = assignments.filter((a) => {
+      const dept = deptById.get(a.departmentId);
+      return Boolean(dept && !dept.hideFromOrgChart);
+    });
+
+    // Only hit Keycloak if any visible assigned crew member does not yet have a cached master profile
+    const hasMissingProfile = visibleAssignments.some((a) => !userMap.has(a.userId));
     if (hasMissingProfile) {
       const kcUsers = await listKeycloakUsersMinimal();
       if (kcUsers) {
@@ -57,7 +63,7 @@ export async function GET() {
 
     const uniqueCrewIds = new Set<string>();
 
-    for (const a of assignments) {
+    for (const a of visibleAssignments) {
       uniqueCrewIds.add(a.userId);
       const userInfo = userMap.get(a.userId);
       const list = membersByDept.get(a.departmentId) ?? [];
@@ -71,20 +77,36 @@ export async function GET() {
       membersByDept.set(a.departmentId, list);
     }
 
-    const orgDepartments = departments
-      .map((dept) => {
-        const members = (membersByDept.get(dept.id) ?? []).sort((a, b) => {
-          if (a.sortOrder !== b.sortOrder) return a.sortOrder - b.sortOrder;
-          return a.username.localeCompare(b.username);
-        });
-        return {
-          id: dept.id,
-          name: dept.name,
-          parentDepartmentId: dept.parentDepartmentId,
-          members,
-        };
-      })
-      .filter((dept) => dept.members.length > 0);
+    const visibleDepartments = departments.filter(
+      (dept) => !dept.hideFromOrgChart && (membersByDept.get(dept.id)?.length ?? 0) > 0
+    );
+    const visibleDeptIds = new Set(visibleDepartments.map((d) => d.id));
+
+    // Promote visible child departments past hidden (or empty) intermediate ancestors to the nearest visible parent
+    const resolveVisibleParentId = (deptId: number): number | null => {
+      const visited = new Set<number>([deptId]);
+      let curr = deptById.get(deptId)?.parentDepartmentId ?? null;
+      while (curr !== null) {
+        if (visited.has(curr)) return null;
+        visited.add(curr);
+        if (visibleDeptIds.has(curr)) return curr;
+        curr = deptById.get(curr)?.parentDepartmentId ?? null;
+      }
+      return null;
+    };
+
+    const orgDepartments = visibleDepartments.map((dept) => {
+      const members = (membersByDept.get(dept.id) ?? []).sort((a, b) => {
+        if (a.sortOrder !== b.sortOrder) return a.sortOrder - b.sortOrder;
+        return a.username.localeCompare(b.username);
+      });
+      return {
+        id: dept.id,
+        name: dept.name,
+        parentDepartmentId: resolveVisibleParentId(dept.id),
+        members,
+      };
+    });
 
     return NextResponse.json({
       conventionName: settings.conventionName,

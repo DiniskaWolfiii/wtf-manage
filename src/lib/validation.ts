@@ -1,5 +1,10 @@
 import type { UserProfileData } from '@/lib/keycloak';
 import type { PortalSettings, QuickLink } from '@/lib/portal-config';
+import {
+  LANGUAGE_SET,
+  MAX_PROFILE_LANGUAGES,
+  SPECIES_SET,
+} from '@/lib/profile-options';
 
 export const ALLOWED_AVATAR_MIME_TYPES = new Set([
   'image/png',
@@ -34,12 +39,21 @@ export function getSafeExternalUrl(rawUrl: string): string | null {
   }
 }
 
+function isLoopbackHttpUrl(parsed: URL): boolean {
+  return (
+    parsed.protocol === 'http:' &&
+    (parsed.hostname === 'localhost' || parsed.hostname === '127.0.0.1')
+  );
+}
+
 /**
  * Validate avatar URLs:
  * - Allows strict raster base64 data URLs (bounded length).
  * - Requires HTTPS for external URLs (blocks http:, javascript:, vbscript:, data:text/html).
  * - When `S3_PUBLIC_URL` (or `NEXT_PUBLIC_S3_PUBLIC_URL`) is configured, restricts external
  *   avatar URLs strictly to that bucket origin/prefix to prevent third-party tracking pixels.
+ *   Loopback `http://localhost` / `http://127.0.0.1` is accepted only when explicitly
+ *   configured as `S3_PUBLIC_URL` / `NEXT_PUBLIC_S3_PUBLIC_URL`.
  */
 export function getSafeAvatarUrl(rawUrl?: string): string | null {
   if (!rawUrl) {
@@ -60,7 +74,7 @@ export function getSafeAvatarUrl(rawUrl?: string): string | null {
   }
   try {
     const parsed = new URL(trimmed);
-    if (parsed.protocol !== 'https:') {
+    if (parsed.username || parsed.password) {
       return null;
     }
 
@@ -71,7 +85,8 @@ export function getSafeAvatarUrl(rawUrl?: string): string | null {
 
     if (configuredBase) {
       const baseParsed = new URL(configuredBase);
-      if (baseParsed.protocol !== 'https:') {
+      const baseAllowed = baseParsed.protocol === 'https:' || isLoopbackHttpUrl(baseParsed);
+      if (!baseAllowed || parsed.protocol !== baseParsed.protocol) {
         return null;
       }
       const normalizedBasePrefix = `${baseParsed.origin}${baseParsed.pathname.replace(/\/+$/, '')}/`;
@@ -79,6 +94,11 @@ export function getSafeAvatarUrl(rawUrl?: string): string | null {
       if (!normalizedTarget.startsWith(normalizedBasePrefix)) {
         return null;
       }
+      return parsed.toString();
+    }
+
+    if (parsed.protocol !== 'https:') {
+      return null;
     }
 
     return parsed.toString();
@@ -108,7 +128,10 @@ function isValidCalendarDate(dateStr: string): boolean {
 }
 
 const EDITABLE_PROFILE_STRING_FIELDS: Array<{
-  key: keyof Omit<UserProfileData, 'id' | 'username' | 'avatarUrl' | 'emailVerified'>;
+  key: keyof Omit<
+    UserProfileData,
+    'id' | 'username' | 'avatarUrl' | 'emailVerified' | 'languages'
+  >;
   maxLength: number;
 }> = [
   { key: 'firstName', maxLength: 100 },
@@ -143,11 +166,14 @@ export function sanitizeProfileUpdate(body: unknown): Partial<UserProfileData> |
     if (value === undefined) {
       continue;
     }
-    if (typeof value !== 'string') {
+    if (typeof value !== 'string' || value.length > maxLength * 2) {
       return null;
     }
     const trimmed = value.trim();
     if (trimmed.length > maxLength) {
+      return null;
+    }
+    if (key === 'species' && trimmed && !SPECIES_SET.has(trimmed)) {
       return null;
     }
     if (key === 'email' && trimmed && !BASIC_EMAIL_REGEX.test(trimmed)) {
@@ -157,6 +183,35 @@ export function sanitizeProfileUpdate(body: unknown): Partial<UserProfileData> |
       return null;
     }
     sanitized[key] = trimmed;
+  }
+
+  if (input.languages !== undefined) {
+    if (
+      !Array.isArray(input.languages) ||
+      input.languages.length > MAX_PROFILE_LANGUAGES * 2
+    ) {
+      return null;
+    }
+    const seen = new Set<string>();
+    const cleanLanguages: string[] = [];
+    for (const item of input.languages) {
+      if (typeof item !== 'string' || item.length > 64) {
+        return null;
+      }
+      const trimmed = item.trim();
+      if (!trimmed || !LANGUAGE_SET.has(trimmed)) {
+        return null;
+      }
+      if (seen.has(trimmed)) {
+        continue;
+      }
+      seen.add(trimmed);
+      cleanLanguages.push(trimmed);
+      if (cleanLanguages.length > MAX_PROFILE_LANGUAGES) {
+        return null;
+      }
+    }
+    sanitized.languages = cleanLanguages;
   }
 
   // avatarUrl is managed exclusively via /api/profile/avatar and intentionally ignored here.

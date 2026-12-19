@@ -11,6 +11,7 @@ import {
   Grid,
   Group,
   Loader,
+  MultiSelect,
   Paper,
   Pill,
   Select,
@@ -22,6 +23,11 @@ import {
 import { IconAlertCircle, IconEdit, IconPlus, IconTrash } from '@tabler/icons-react';
 import type { UserProfileData } from '@/lib/keycloak';
 import { notifyError, notifySuccess } from '@/lib/notify';
+import {
+  LANGUAGE_OPTIONS,
+  MAX_PROFILE_LANGUAGES,
+  SPECIES_OPTIONS,
+} from '@/lib/profile-options';
 import {
   ALLOWED_AVATAR_MIME_TYPES,
   MAX_AVATAR_UPLOAD_BYTES,
@@ -72,7 +78,10 @@ export function ProfileWorkspace({
   isLoadingSecurity: boolean;
 }) {
   const [isEditingProfile, setIsEditingProfile] = useState(false);
-  const [editForm, setEditForm] = useState<UserProfileData>({ ...profile });
+  const [editForm, setEditForm] = useState<UserProfileData>({
+    ...profile,
+    languages: [...(profile.languages ?? [])],
+  });
   const [isSaving, setIsSaving] = useState(false);
   const [formError, setFormError] = useState<string | null>(null);
   const [isUploadingAvatar, setIsUploadingAvatar] = useState(false);
@@ -249,7 +258,10 @@ export function ProfileWorkspace({
                   size="xs"
                   leftSection={<IconEdit size={14} />}
                   onClick={() => {
-                    setEditForm({ ...profile });
+                    setEditForm({
+                      ...profile,
+                      languages: [...(profile.languages ?? [])],
+                    });
                     setFormError(null);
                     setIsEditingProfile(true);
                   }}
@@ -318,10 +330,19 @@ export function ProfileWorkspace({
                     <Text size="xs" fw={600} tt="uppercase" c="dimmed" mb={6}>
                       Languages
                     </Text>
-                    <Group gap="xs">
-                      <Pill size="sm">German</Pill>
-                      <Pill size="sm">English</Pill>
-                    </Group>
+                    {profile.languages && profile.languages.length > 0 ? (
+                      <Group gap="xs">
+                        {profile.languages.map((lang) => (
+                          <Pill key={lang} size="sm">
+                            {lang}
+                          </Pill>
+                        ))}
+                      </Group>
+                    ) : (
+                      <Text size="sm" fw={600}>
+                        —
+                      </Text>
+                    )}
                   </div>
 
                   <Divider />
@@ -474,23 +495,25 @@ export function ProfileWorkspace({
                       }
                     />
                   </Grid.Col>
-                  <Grid.Col span={{ base: 12, sm: 6 }}>
+                  <Grid.Col
+                    span={{ base: 12, sm: 6 }}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter') {
+                        e.preventDefault();
+                      }
+                    }}
+                  >
                     <Select
                       label="Species"
-                      data={[
-                        'Polar Bear',
-                        'Wolf',
-                        'Fox',
-                        'Husky / Dog',
-                        'Snow Leopard',
-                        'Cat / Feline',
-                        'Dragon',
-                        'Deer / Cervine',
-                        'Other',
-                      ]}
-                      value={editForm.species}
+                      placeholder="Select species"
+                      searchable
+                      clearable
+                      selectFirstOptionOnChange
+                      nothingFoundMessage="No matching species"
+                      data={[...SPECIES_OPTIONS]}
+                      value={editForm.species || null}
                       onChange={(val) =>
-                        setEditForm({ ...editForm, species: val || 'Other' })
+                        setEditForm({ ...editForm, species: val ?? '' })
                       }
                     />
                   </Grid.Col>
@@ -500,6 +523,31 @@ export function ProfileWorkspace({
                       value={editForm.pronouns}
                       onChange={(e) =>
                         setEditForm({ ...editForm, pronouns: e.target.value })
+                      }
+                    />
+                  </Grid.Col>
+
+                  <Grid.Col
+                    span={12}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter') {
+                        e.preventDefault();
+                      }
+                    }}
+                  >
+                    <MultiSelect
+                      label="Languages"
+                      placeholder="Select spoken languages"
+                      searchable
+                      clearable
+                      hidePickedOptions
+                      selectFirstOptionOnChange
+                      maxValues={MAX_PROFILE_LANGUAGES}
+                      nothingFoundMessage="No matching language"
+                      data={[...LANGUAGE_OPTIONS]}
+                      value={editForm.languages}
+                      onChange={(vals) =>
+                        setEditForm({ ...editForm, languages: vals })
                       }
                     />
                   </Grid.Col>

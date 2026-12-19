@@ -12,6 +12,7 @@ interface StorageConfig {
   accessKeyId: string;
   secretAccessKey: string;
   publicUrl: string;
+  forcePathStyle: boolean;
 }
 
 function getStorageConfig(): StorageConfig | null {
@@ -32,6 +33,7 @@ function getStorageConfig(): StorageConfig | null {
     accessKeyId,
     secretAccessKey,
     publicUrl: publicUrl.replace(/\/+$/, ''),
+    forcePathStyle: process.env.S3_FORCE_PATH_STYLE?.trim().toLowerCase() === 'true',
   };
 }
 
@@ -51,7 +53,7 @@ function getS3Client(config: StorageConfig): S3Client {
         accessKeyId: config.accessKeyId,
         secretAccessKey: config.secretAccessKey,
       },
-      forcePathStyle: false,
+      forcePathStyle: config.forcePathStyle,
     });
   }
   return cachedClient;

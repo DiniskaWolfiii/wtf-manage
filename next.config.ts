@@ -14,13 +14,33 @@ function getKeycloakOrigin(): string {
   return 'https://identity.winterfur.org';
 }
 
+function getS3PublicHttpOrigin(): string | null {
+  const raw = process.env.S3_PUBLIC_URL?.trim() || process.env.NEXT_PUBLIC_S3_PUBLIC_URL?.trim();
+  if (!raw) {
+    return null;
+  }
+  try {
+    const parsed = new URL(raw);
+    if (
+      parsed.protocol === 'http:' &&
+      (parsed.hostname === 'localhost' || parsed.hostname === '127.0.0.1')
+    ) {
+      return parsed.origin;
+    }
+  } catch {
+    // Ignore invalid S3_PUBLIC_URL
+  }
+  return null;
+}
+
 const keycloakOrigin = getKeycloakOrigin();
+const s3PublicHttpOrigin = getS3PublicHttpOrigin();
 
 const cspDirectives = [
   "default-src 'self'",
   `script-src 'self' 'unsafe-inline'${isDev ? " 'unsafe-eval'" : ''}`,
   "style-src 'self' 'unsafe-inline'",
-  "img-src 'self' data: blob: https:",
+  `img-src 'self' data: blob: https:${s3PublicHttpOrigin ? ` ${s3PublicHttpOrigin}` : ''}`,
   "font-src 'self' data:",
   "connect-src 'self'",
   "frame-ancestors 'none'",

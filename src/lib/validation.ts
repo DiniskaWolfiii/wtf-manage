@@ -39,12 +39,21 @@ export function getSafeExternalUrl(rawUrl: string): string | null {
   }
 }
 
+function isLoopbackHttpUrl(parsed: URL): boolean {
+  return (
+    parsed.protocol === 'http:' &&
+    (parsed.hostname === 'localhost' || parsed.hostname === '127.0.0.1')
+  );
+}
+
 /**
  * Validate avatar URLs:
  * - Allows strict raster base64 data URLs (bounded length).
  * - Requires HTTPS for external URLs (blocks http:, javascript:, vbscript:, data:text/html).
  * - When `S3_PUBLIC_URL` (or `NEXT_PUBLIC_S3_PUBLIC_URL`) is configured, restricts external
  *   avatar URLs strictly to that bucket origin/prefix to prevent third-party tracking pixels.
+ *   Loopback `http://localhost` / `http://127.0.0.1` is accepted only when explicitly
+ *   configured as `S3_PUBLIC_URL` / `NEXT_PUBLIC_S3_PUBLIC_URL`.
  */
 export function getSafeAvatarUrl(rawUrl?: string): string | null {
   if (!rawUrl) {
@@ -65,7 +74,7 @@ export function getSafeAvatarUrl(rawUrl?: string): string | null {
   }
   try {
     const parsed = new URL(trimmed);
-    if (parsed.protocol !== 'https:') {
+    if (parsed.username || parsed.password) {
       return null;
     }
 
@@ -76,7 +85,8 @@ export function getSafeAvatarUrl(rawUrl?: string): string | null {
 
     if (configuredBase) {
       const baseParsed = new URL(configuredBase);
-      if (baseParsed.protocol !== 'https:') {
+      const baseAllowed = baseParsed.protocol === 'https:' || isLoopbackHttpUrl(baseParsed);
+      if (!baseAllowed || parsed.protocol !== baseParsed.protocol) {
         return null;
       }
       const normalizedBasePrefix = `${baseParsed.origin}${baseParsed.pathname.replace(/\/+$/, '')}/`;
@@ -84,6 +94,11 @@ export function getSafeAvatarUrl(rawUrl?: string): string | null {
       if (!normalizedTarget.startsWith(normalizedBasePrefix)) {
         return null;
       }
+      return parsed.toString();
+    }
+
+    if (parsed.protocol !== 'https:') {
+      return null;
     }
 
     return parsed.toString();

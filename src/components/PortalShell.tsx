@@ -18,6 +18,7 @@ import { useDisclosure } from '@mantine/hooks';
 import {
   IconAward,
   IconBuilding,
+  IconCurrencyEuro,
   IconHistory,
   IconLogout,
   IconPaw,
@@ -44,6 +45,7 @@ import {
   type SecurityData,
 } from '@/components/profile/ProfileWorkspace';
 import { CrewDashboardWorkspace } from '@/components/crew/CrewDashboardWorkspace';
+import { BudgetsWorkspace } from '@/components/budgets/BudgetsWorkspace';
 import { AdminSettingsWorkspace } from '@/components/admin/AdminSettingsWorkspace';
 
 export type { SecurityData };
@@ -87,6 +89,9 @@ export function PortalShell({
   const permissions = sessionUser?.permissions ?? [];
   const isAdmin = permissions.includes('admin.portal.manage');
   const isCrew = permissions.includes('crew.dashboard.view');
+  const canRequestBudgets = permissions.includes('budget.request');
+  const canManageBudgets = permissions.includes('budget.manage');
+  const canAccessBudgets = canRequestBudgets || canManageBudgets;
   const isFrAdmin = permissions.includes('fr.crew.manage');
   const canReadFrCrew = permissions.includes('fr.crew.view') || isFrAdmin;
   const canWriteDepartments = permissions.includes('fr.departments.manage');
@@ -108,6 +113,7 @@ export function PortalShell({
     | 'profile'
     | 'crew'
     | 'org-chart'
+    | 'budgets'
     | 'fr-crew'
     | 'fr-departments'
     | 'fr-skills'
@@ -117,6 +123,8 @@ export function PortalShell({
       ? 'org-chart'
       : pathname.startsWith('/crew') && isCrew
       ? 'crew'
+      : pathname.startsWith('/budgets') && canAccessBudgets
+      ? 'budgets'
       : pathname.startsWith('/fr/departments') && canReadDepartments
       ? 'fr-departments'
       : pathname.startsWith('/fr/skills') && canReadSkills
@@ -309,21 +317,33 @@ export function PortalShell({
             />
           </div>
 
-          {isCrew && (
+          {(isCrew || canAccessBudgets) && (
             <div>
               <NavSectionLabel>Crew</NavSectionLabel>
-              <NavLink
-                label="Crew Dashboard"
-                leftSection={<IconPaw size={16} />}
-                active={activeTab === 'crew'}
-                onClick={() => navigate('/crew')}
-              />
-              <NavLink
-                label="Org Chart"
-                leftSection={<IconSitemap size={16} />}
-                active={activeTab === 'org-chart'}
-                onClick={() => navigate('/crew/org-chart')}
-              />
+              {isCrew && (
+                <>
+                  <NavLink
+                    label="Crew Dashboard"
+                    leftSection={<IconPaw size={16} />}
+                    active={activeTab === 'crew'}
+                    onClick={() => navigate('/crew')}
+                  />
+                  <NavLink
+                    label="Org Chart"
+                    leftSection={<IconSitemap size={16} />}
+                    active={activeTab === 'org-chart'}
+                    onClick={() => navigate('/crew/org-chart')}
+                  />
+                </>
+              )}
+              {canAccessBudgets && (
+                <NavLink
+                  label="Budgets"
+                  leftSection={<IconCurrencyEuro size={16} />}
+                  active={activeTab === 'budgets'}
+                  onClick={() => navigate('/budgets')}
+                />
+              )}
             </div>
           )}
 
@@ -426,6 +446,13 @@ export function PortalShell({
           )}
 
           {activeTab === 'org-chart' && isCrew && <OrgChartWorkspace />}
+
+          {activeTab === 'budgets' && canAccessBudgets && (
+            <BudgetsWorkspace
+              canManage={canManageBudgets}
+              canRequest={canRequestBudgets}
+            />
+          )}
 
           {((activeTab === 'fr-crew' && canReadFrCrew) ||
             (activeTab === 'fr-departments' && canReadDepartments) ||

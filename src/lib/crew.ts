@@ -252,6 +252,25 @@ export async function updateDepartment(
   if (result.affectedRows === 0) {
     return null;
   }
+
+  // Keep department_name_snapshot in budgets synchronized when a department is renamed
+  if (updates.name !== undefined) {
+    try {
+      await pool.execute(
+        'UPDATE budgets SET department_name_snapshot = ? WHERE department_id = ?',
+        [updates.name, id]
+      );
+    } catch (err) {
+      const mysqlErr = err as { code?: string; message?: string };
+      if (mysqlErr.code !== 'ER_NO_SUCH_TABLE') {
+        console.warn(
+          '[DB] Failed to sync renamed department name to budgets:',
+          mysqlErr.message
+        );
+      }
+    }
+  }
+
   return getDepartmentById(id);
 }
 

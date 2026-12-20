@@ -612,3 +612,96 @@ export function sanitizeOffboardPayload(body: unknown): { reason: string | null 
   const trimmed = raw.trim().slice(0, MAX_REASON_LENGTH);
   return { reason: trimmed || null };
 }
+
+const MAX_BUDGET_NAME_LENGTH = 160;
+const MAX_BUDGET_TEXT_LENGTH = 2000;
+const MAX_BUDGET_AMOUNT_CENTS = 10_000_000_000; // 100,000,000.00 EUR
+const VALID_BUDGET_PRIORITIES = new Set(['low', 'medium', 'high', 'critical']);
+const VALID_BUDGET_STATUSES = new Set(['pending', 'approved', 'rejected']);
+
+export function sanitizeBudgetName(raw: unknown): string | null {
+  if (typeof raw !== 'string') return null;
+  const trimmed = raw.trim();
+  if (!trimmed || trimmed.length > MAX_BUDGET_NAME_LENGTH) return null;
+  return trimmed;
+}
+
+/**
+ * Parse a positive EUR amount (either `amount` in EUR or integer `amountCents`) into integer cents.
+ */
+export function sanitizeBudgetAmountCents(rawAmount: unknown, rawAmountCents?: unknown): number | null {
+  if (rawAmountCents !== undefined) {
+    if (
+      typeof rawAmountCents !== 'number' ||
+      !Number.isInteger(rawAmountCents) ||
+      rawAmountCents <= 0 ||
+      rawAmountCents > MAX_BUDGET_AMOUNT_CENTS
+    ) {
+      return null;
+    }
+    return rawAmountCents;
+  }
+
+  let numeric: number;
+  if (typeof rawAmount === 'number') {
+    numeric = rawAmount;
+  } else if (typeof rawAmount === 'string') {
+    const normalized = rawAmount.trim().replace(',', '.');
+    if (!normalized) return null;
+    numeric = Number(normalized);
+  } else {
+    return null;
+  }
+
+  if (!Number.isFinite(numeric) || numeric <= 0) {
+    return null;
+  }
+  const cents = Math.round(numeric * 100);
+  if (!Number.isSafeInteger(cents) || cents <= 0 || cents > MAX_BUDGET_AMOUNT_CENTS) {
+    return null;
+  }
+  return cents;
+}
+
+export function sanitizeBudgetPriority(
+  raw: unknown
+): 'low' | 'medium' | 'high' | 'critical' | null {
+  if (typeof raw !== 'string' || !VALID_BUDGET_PRIORITIES.has(raw)) {
+    return null;
+  }
+  return raw as 'low' | 'medium' | 'high' | 'critical';
+}
+
+export function sanitizeBudgetStatus(
+  raw: unknown
+): 'pending' | 'approved' | 'rejected' | null {
+  if (typeof raw !== 'string' || !VALID_BUDGET_STATUSES.has(raw)) {
+    return null;
+  }
+  return raw as 'pending' | 'approved' | 'rejected';
+}
+
+export function sanitizeBudgetYear(
+  raw: unknown,
+  options: { minYear: number; maxYear: number }
+): number | null {
+  const num =
+    typeof raw === 'number'
+      ? raw
+      : typeof raw === 'string' && /^\d{4}$/.test(raw.trim())
+      ? Number(raw.trim())
+      : NaN;
+  if (!Number.isInteger(num) || num < options.minYear || num > options.maxYear) {
+    return null;
+  }
+  return num;
+}
+
+export function sanitizeOptionalBudgetText(raw: unknown): string | null | undefined {
+  if (raw === undefined) return undefined;
+  if (raw === null) return null;
+  if (typeof raw !== 'string') return undefined;
+  const trimmed = raw.trim();
+  if (trimmed.length > MAX_BUDGET_TEXT_LENGTH) return undefined;
+  return trimmed || null;
+}

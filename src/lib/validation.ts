@@ -107,7 +107,15 @@ export function getSafeAvatarUrl(rawUrl?: string): string | null {
   }
 }
 
-const BASIC_EMAIL_REGEX = /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/;
+const STRICT_EMAIL_REGEX =
+  /^[A-Za-z0-9.!#$%&'*+/=?^_`{|}~-]+@[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)+$/;
+
+export function isValidEmailAddress(raw: string): boolean {
+  const trimmed = raw.trim();
+  return trimmed.length > 0 && trimmed.length <= 190 && STRICT_EMAIL_REGEX.test(trimmed);
+}
+
+const BASIC_EMAIL_REGEX = STRICT_EMAIL_REGEX;
 const ISO_DATE_REGEX = /^\d{4}-\d{2}-\d{2}$/;
 
 function isValidCalendarDate(dateStr: string): boolean {
@@ -704,4 +712,117 @@ export function sanitizeOptionalBudgetText(raw: unknown): string | null | undefi
   const trimmed = raw.trim();
   if (trimmed.length > MAX_BUDGET_TEXT_LENGTH) return undefined;
   return trimmed || null;
+}
+
+const MAX_EMAIL_SENDER_NAME_LENGTH = 120;
+const MAX_EMAIL_SUBJECT_LENGTH = 255;
+const MAX_EMAIL_HEADLINE_LENGTH = 255;
+const MAX_EMAIL_BODY_LENGTH = 4000;
+const EMAIL_HEADER_CONTROL_REGEX = /[\r\n\x00-\x1F\x7F]/;
+
+export function sanitizeEmailGlobalSettingsPayload(raw: unknown): {
+  enabled: boolean;
+  senderName: string;
+  replyTo: string;
+} | null {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
+    return null;
+  }
+  const input = raw as Record<string, unknown>;
+  if (typeof input.enabled !== 'boolean') {
+    return null;
+  }
+
+  const rawSenderName = input.senderName ?? '';
+  if (typeof rawSenderName !== 'string') {
+    return null;
+  }
+  const senderName = rawSenderName.trim();
+  if (
+    senderName.length > MAX_EMAIL_SENDER_NAME_LENGTH ||
+    EMAIL_HEADER_CONTROL_REGEX.test(senderName)
+  ) {
+    return null;
+  }
+
+  const rawReplyTo = input.replyTo ?? '';
+  if (typeof rawReplyTo !== 'string') {
+    return null;
+  }
+  const replyTo = rawReplyTo.trim();
+  if (replyTo.length > 0) {
+    if (
+      replyTo.length > 190 ||
+      EMAIL_HEADER_CONTROL_REGEX.test(replyTo) ||
+      !BASIC_EMAIL_REGEX.test(replyTo)
+    ) {
+      return null;
+    }
+  }
+
+  return {
+    enabled: input.enabled,
+    senderName,
+    replyTo,
+  };
+}
+
+export function sanitizeEmailTemplatePayload(
+  raw: unknown,
+  options?: { requireEnabled?: boolean }
+): {
+  enabled?: boolean;
+  subject: string;
+  headline: string;
+  body: string;
+} | null {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
+    return null;
+  }
+  const input = raw as Record<string, unknown>;
+
+  let enabled: boolean | undefined;
+  if (options?.requireEnabled) {
+    if (typeof input.enabled !== 'boolean') {
+      return null;
+    }
+    enabled = input.enabled;
+  } else if (input.enabled !== undefined) {
+    if (typeof input.enabled !== 'boolean') {
+      return null;
+    }
+    enabled = input.enabled;
+  }
+
+  if (typeof input.subject !== 'string') return null;
+  const subject = input.subject.trim();
+  if (
+    !subject ||
+    subject.length > MAX_EMAIL_SUBJECT_LENGTH ||
+    EMAIL_HEADER_CONTROL_REGEX.test(subject)
+  ) {
+    return null;
+  }
+
+  if (typeof input.headline !== 'string') return null;
+  const headline = input.headline.trim();
+  if (
+    headline.length > MAX_EMAIL_HEADLINE_LENGTH ||
+    EMAIL_HEADER_CONTROL_REGEX.test(headline)
+  ) {
+    return null;
+  }
+
+  if (typeof input.body !== 'string') return null;
+  const body = input.body.replace(/\r\n/g, '\n').trim();
+  if (!body || body.length > MAX_EMAIL_BODY_LENGTH) {
+    return null;
+  }
+
+  return {
+    ...(enabled !== undefined ? { enabled } : {}),
+    subject,
+    headline,
+    body,
+  };
 }

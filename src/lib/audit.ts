@@ -28,14 +28,18 @@ export type AuditAction =
   | 'budget.updated'
   | 'budget.status_changed'
   | 'budget.read_updated'
-  | 'budget.deleted';
+  | 'budget.deleted'
+  | 'email.settings_updated'
+  | 'email.template_updated'
+  | 'email.template_reset'
+  | 'email.test_sent';
 
 export interface RecordAuditLogInput {
   category: AuditCategory;
   action: AuditAction;
   actorUserId?: string | null;
   actorUsername?: string | null;
-  targetType?: 'user' | 'department' | 'skill' | 'budget' | 'settings' | 'permissions' | 'credential' | 'session' | null;
+  targetType?: 'user' | 'department' | 'skill' | 'budget' | 'settings' | 'permissions' | 'credential' | 'session' | 'email' | null;
   targetId?: string | null;
   targetLabel?: string | null;
   summary: string;

@@ -1,5 +1,6 @@
-import { NextResponse } from 'next/server';
+import { after, NextResponse } from 'next/server';
 import { recordAuditLog } from '@/lib/audit';
+import { sendBudgetStatusChangedEmail } from '@/lib/email/dispatcher';
 import { formatEurFromCents } from '@/lib/budget-types';
 import { deleteBudget, getBudgetById, updateBudget } from '@/lib/budgets';
 import { getDepartmentById } from '@/lib/crew';
@@ -232,6 +233,16 @@ export async function PATCH(
         },
       },
     });
+
+    if (statusChanged) {
+      after(async () => {
+        await sendBudgetStatusChangedEmail({
+          budget: updated,
+          previousStatus: existing.status,
+          actorUsername: authResult.username,
+        });
+      });
+    }
 
     return NextResponse.json({ budget: updated });
   } catch (err) {

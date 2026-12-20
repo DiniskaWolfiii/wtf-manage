@@ -1,5 +1,6 @@
-import { NextResponse } from 'next/server';
+import { after, NextResponse } from 'next/server';
 import { recordAuditLog } from '@/lib/audit';
+import { sendBudgetCreatedEmails } from '@/lib/email/dispatcher';
 import {
   formatEurFromCents,
   type BudgetDepartmentOption,
@@ -255,6 +256,11 @@ export async function POST(request: Request) {
         budgetYear: created.budgetYear,
         status: created.status,
       },
+    });
+
+    const budgetForEmail = { ...created, createdByUserId: authResult.userId };
+    after(async () => {
+      await sendBudgetCreatedEmails(budgetForEmail);
     });
 
     return NextResponse.json({ budget: created }, { status: 201 });

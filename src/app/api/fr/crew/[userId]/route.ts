@@ -23,11 +23,14 @@ import {
   getGroupMemberIds,
   getKeycloakGroupByName,
   listKeycloakGroups,
-  logoutKeycloakUser,
   removeUserFromGroup,
 } from '@/lib/keycloak';
 import { getCrewOnboardingGroup, isPrivilegedPortalGroup } from '@/lib/permissions';
 import { requireSessionPermission } from '@/lib/server-auth';
+import {
+  revokeUserAccessImmediately,
+  syncUserActiveSessionsFromKeycloak,
+} from '@/lib/sessions';
 import {
   deleteAllUserCrewSkills,
   getCrewSkillsForUser,
@@ -472,6 +475,30 @@ export async function PUT(
 
     const previousRoles = await getCrewRolesForUser(userId);
     await replaceUserCrewAssignments(userId, assignments);
+
+    const nextDeptIds = new Set(assignments.map((a) => a.departmentId));
+    const removedConfidentialRoles = previousRoles.filter(
+      (r) => !nextDeptIds.has(r.departmentId) && r.isConfidential
+    );
+
+    let confidentialRevoked = false;
+    let sessionsRevoked: boolean | null = null;
+    let deletedLocalSessions = 0;
+    let warning: string | null = null;
+
+    if (removedConfidentialRoles.length > 0) {
+      confidentialRevoked = true;
+      const revokeResult = await revokeUserAccessImmediately(userId);
+      deletedLocalSessions = revokeResult.deletedLocalSessions;
+      sessionsRevoked = revokeResult.keycloakSessionsRevoked;
+      if (!revokeResult.keycloakSessionsRevoked) {
+        warning =
+          'Confidential department access and local portal sessions were revoked immediately, but Keycloak SSO session logout failed. Verify Keycloak service account permissions (manage-users) or terminate the session in Keycloak.';
+      }
+    } else {
+      await syncUserActiveSessionsFromKeycloak(userId);
+    }
+
     const [updatedRoles, targetProfile, existingMaster] = await Promise.all([
       getCrewRolesForUser(userId),
       fetchKeycloakUser(userId),
@@ -487,8 +514,14 @@ export async function PUT(
           eventType: 'roles_updated',
           actorUserId: authResult.userId,
           actorUsername: authResult.username,
-          note: roleSummary,
+          note: confidentialRevoked
+            ? `${roleSummary} (Confidential access revoked — sessions terminated)`
+            : roleSummary,
           metadata: {
+            confidentialRevoked,
+            removedConfidentialDepartments: removedConfidentialRoles.map((r) => r.departmentName),
+            sessionsRevoked,
+            deletedLocalSessions,
             previous: previousRoles.map((r) => ({
               departmentId: r.departmentId,
               departmentName: r.departmentName,
@@ -512,8 +545,14 @@ export async function PUT(
       targetType: 'user',
       targetId: userId,
       targetLabel,
-      summary: `Updated crew roles for "${targetLabel}" (${updatedRoles.length} department(s))`,
+      summary: confidentialRevoked
+        ? `Updated crew roles for "${targetLabel}" (removed Confidential department — sessions revoked)`
+        : `Updated crew roles for "${targetLabel}" (${updatedRoles.length} department(s))`,
       metadata: {
+        confidentialRevoked,
+        removedConfidentialDepartments: removedConfidentialRoles.map((r) => r.departmentName),
+        sessionsRevoked,
+        deletedLocalSessions,
         roles: updatedRoles.map((r) => ({
           departmentId: r.departmentId,
           departmentName: r.departmentName,
@@ -522,7 +561,13 @@ export async function PUT(
       },
     });
 
-    return NextResponse.json({ ok: true, roles: updatedRoles });
+    return NextResponse.json({
+      ok: true,
+      roles: updatedRoles,
+      confidentialRevoked,
+      sessionsRevoked,
+      ...(warning ? { warning } : {}),
+    });
   } catch (err) {
     console.error('[API] PUT /api/fr/crew/[userId] failed:', (err as Error).message);
     return NextResponse.json({ error: 'Failed to update crew roles' }, { status: 500 });
@@ -786,11 +831,12 @@ export async function DELETE(
       );
     }
 
-    // Immediately terminate active Keycloak SSO sessions so revoked crew permissions take effect right away
-    const sessionsRevoked = await logoutKeycloakUser(userId);
-    if (!sessionsRevoked) {
-      console.warn(`[API] DELETE /api/fr/crew/${userId}: failed to revoke Keycloak SSO sessions`);
-    }
+    // Immediately terminate all local MySQL portal sessions AND active Keycloak SSO sessions
+    const { deletedLocalSessions, keycloakSessionsRevoked: sessionsRevoked } =
+      await revokeUserAccessImmediately(userId);
+    const warning = !sessionsRevoked
+      ? 'User was offboarded and all local portal sessions were terminated, but Keycloak SSO session logout failed. Verify Keycloak service account permissions (manage-users) or terminate active sessions directly in Keycloak.'
+      : null;
 
     const targetProfile = await fetchKeycloakUser(userId);
     const targetLabel = targetProfile?.username || userId;
@@ -806,6 +852,7 @@ export async function DELETE(
         metadata: {
           removedMappedGroupCount: groupsToRemove.size,
           removedExtraMappedGroups: removedExtraMappedGroupNames,
+          deletedLocalSessions,
           sessionsRevoked,
           previousRoles: previousRoles.map((r) => ({
             departmentName: r.departmentName,
@@ -828,12 +875,20 @@ export async function DELETE(
       metadata: {
         removedMappedGroupCount: groupsToRemove.size,
         removedExtraMappedGroups: removedExtraMappedGroupNames,
+        deletedLocalSessions,
         sessionsRevoked,
         reason,
       },
     });
 
-    return NextResponse.json({ ok: true, isCrew: false, status: 'offboarded', roles: [] });
+    return NextResponse.json({
+      ok: true,
+      isCrew: false,
+      status: 'offboarded',
+      roles: [],
+      sessionsRevoked,
+      ...(warning ? { warning } : {}),
+    });
   } catch (err) {
     console.error('[API] DELETE /api/fr/crew/[userId] failed:', (err as Error).message);
     return NextResponse.json({ error: 'Failed to offboard user' }, { status: 500 });

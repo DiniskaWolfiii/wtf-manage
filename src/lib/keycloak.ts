@@ -441,6 +441,49 @@ export async function logoutKeycloakUser(userId: string): Promise<boolean> {
   }
 }
 
+/**
+ * Terminate a single Keycloak SSO session by its OIDC `sid`.
+ */
+export async function logoutKeycloakSession(keycloakSid: string): Promise<boolean> {
+  if (!isSafePathSegment(keycloakSid)) {
+    return false;
+  }
+
+  let baseUrl: string;
+  let realm: string;
+  try {
+    ({ baseUrl, realm } = getKeycloakUrls());
+  } catch (err) {
+    console.error((err as Error).message);
+    return false;
+  }
+
+  const adminToken = await getAdminToken();
+  if (!adminToken) {
+    return false;
+  }
+
+  try {
+    const res = await fetch(
+      `${baseUrl}/admin/realms/${encodeURIComponent(realm)}/sessions/${encodeURIComponent(keycloakSid)}`,
+      {
+        method: 'DELETE',
+        headers: { Authorization: `Bearer ${adminToken}` },
+        cache: 'no-store',
+        signal: AbortSignal.timeout(KEYCLOAK_FETCH_TIMEOUT_MS),
+      }
+    );
+
+    if (res.status === 401) {
+      cachedAdminToken = null;
+    }
+    return res.ok || res.status === 204 || res.status === 404;
+  } catch (err) {
+    console.error('[Keycloak] Error revoking single Keycloak session:', err);
+    return false;
+  }
+}
+
 function mapKeycloakToProfile(data: KeycloakUserProfile): UserProfileData {
   const getAttr = (key: string): string => {
     return data.attributes?.[key]?.[0] || '';

@@ -1,6 +1,7 @@
 'use client';
 
-import React, { useState } from 'react';
+import React, { useCallback, useEffect, useState } from 'react';
+import { useRouter } from 'next/navigation';
 import {
   ActionIcon,
   Alert,
@@ -11,6 +12,7 @@ import {
   Grid,
   Group,
   Loader,
+  Modal,
   MultiSelect,
   Paper,
   Pill,
@@ -20,9 +22,18 @@ import {
   TextInput,
   Title,
 } from '@mantine/core';
-import { IconAlertCircle, IconEdit, IconPlus, IconTrash } from '@tabler/icons-react';
+import {
+  IconAlertCircle,
+  IconDeviceDesktop,
+  IconDeviceMobile,
+  IconEdit,
+  IconLogout,
+  IconPlus,
+  IconRefresh,
+  IconTrash,
+} from '@tabler/icons-react';
 import type { UserProfileData } from '@/lib/keycloak';
-import { notifyError, notifySuccess } from '@/lib/notify';
+import { notifyError, notifySuccess, notifyWarning } from '@/lib/notify';
 import {
   LANGUAGE_OPTIONS,
   MAX_PROFILE_LANGUAGES,
@@ -47,6 +58,29 @@ export interface SecurityData {
   hasTotp: boolean;
   totpLabel?: string;
   passkeys: Passkey[];
+}
+
+interface ActiveSessionItem {
+  publicId: string;
+  deviceLabel: string;
+  countryCode: string | null;
+  createdAt: string;
+  lastSeenAt: string;
+  expiresAt: string;
+  isCurrent: boolean;
+}
+
+function formatSessionTimestamp(iso: string): string {
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return '—';
+  const pad = (n: number) => String(n).padStart(2, '0');
+  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(
+    d.getHours()
+  )}:${pad(d.getMinutes())}`;
+}
+
+function isMobileDeviceLabel(label: string): boolean {
+  return /\b(iOS|iPadOS|Android)\b/i.test(label);
 }
 
 function ProfileField({ label, value }: { label: string; value: React.ReactNode }) {
@@ -77,6 +111,7 @@ export function ProfileWorkspace({
   isLoadingProfile: boolean;
   isLoadingSecurity: boolean;
 }) {
+  const router = useRouter();
   const [isEditingProfile, setIsEditingProfile] = useState(false);
   const [editForm, setEditForm] = useState<UserProfileData>({
     ...profile,
@@ -87,6 +122,118 @@ export function ProfileWorkspace({
   const [isUploadingAvatar, setIsUploadingAvatar] = useState(false);
   const [avatarError, setAvatarError] = useState<string | null>(null);
   const [isSendingVerifyEmail, setIsSendingVerifyEmail] = useState(false);
+
+  const [sessions, setSessions] = useState<ActiveSessionItem[]>([]);
+  const [loadingSessions, setLoadingSessions] = useState(true);
+  const [sessionsError, setSessionsError] = useState<string | null>(null);
+  const [revokingSessionId, setRevokingSessionId] = useState<string | null>(null);
+  const [signOutAllOpen, setSignOutAllOpen] = useState(false);
+  const [signingOutAll, setSigningOutAll] = useState(false);
+
+  const loadSessions = useCallback(async () => {
+    setLoadingSessions(true);
+    setSessionsError(null);
+    try {
+      const res = await fetch('/api/profile/sessions', { cache: 'no-store' });
+      const data = (await res.json().catch(() => null)) as {
+        sessions?: ActiveSessionItem[];
+        error?: string;
+      } | null;
+      if (!res.ok) {
+        setSessionsError(data?.error || 'Failed to load active sessions.');
+        return;
+      }
+      setSessions(Array.isArray(data?.sessions) ? data.sessions : []);
+    } catch {
+      setSessionsError('Network error while loading active sessions.');
+    } finally {
+      setLoadingSessions(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    let cancelled = false;
+    fetch('/api/profile/sessions', { cache: 'no-store' })
+      .then(async (res) => {
+        const data = (await res.json().catch(() => null)) as {
+          sessions?: ActiveSessionItem[];
+          error?: string;
+        } | null;
+        if (cancelled) return;
+        if (!res.ok) {
+          setSessionsError(data?.error || 'Failed to load active sessions.');
+          return;
+        }
+        setSessionsError(null);
+        setSessions(Array.isArray(data?.sessions) ? data.sessions : []);
+      })
+      .catch(() => {
+        if (!cancelled) {
+          setSessionsError('Network error while loading active sessions.');
+        }
+      })
+      .finally(() => {
+        if (!cancelled) {
+          setLoadingSessions(false);
+        }
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
+  const handleRevokeSession = async (sessionItem: ActiveSessionItem) => {
+    setRevokingSessionId(sessionItem.publicId);
+    try {
+      const res = await fetch(
+        `/api/profile/sessions?sessionId=${encodeURIComponent(sessionItem.publicId)}`,
+        { method: 'DELETE' }
+      );
+      const data = (await res.json().catch(() => null)) as {
+        ok?: boolean;
+        signedOutCurrent?: boolean;
+        error?: string;
+      } | null;
+      if (!res.ok) {
+        notifyError(data?.error || 'Failed to end session.');
+        return;
+      }
+      if (data?.signedOutCurrent) {
+        router.replace('/login?loggedOut=1');
+        return;
+      }
+      setSessions((prev) => prev.filter((s) => s.publicId !== sessionItem.publicId));
+      notifySuccess('Session ended.');
+    } catch {
+      notifyError('Network error while ending session.');
+    } finally {
+      setRevokingSessionId(null);
+    }
+  };
+
+  const handleSignOutAllDevices = async () => {
+    setSigningOutAll(true);
+    try {
+      const res = await fetch('/api/profile/sessions?all=true', { method: 'DELETE' });
+      const data = (await res.json().catch(() => null)) as {
+        ok?: boolean;
+        warning?: string;
+        error?: string;
+      } | null;
+      if (!res.ok) {
+        notifyError(data?.error || 'Failed to sign out all devices.');
+        setSigningOutAll(false);
+        return;
+      }
+      if (data?.warning) {
+        notifyWarning(data.warning);
+      }
+      router.replace('/login?loggedOut=1');
+    } catch {
+      notifyError('Network error while signing out all devices.');
+      setSigningOutAll(false);
+    }
+  };
 
   const initials = (profile.nickname || profile.username || '?').slice(0, 2).toUpperCase();
 
@@ -826,8 +973,156 @@ export function ProfileWorkspace({
               </Stack>
             </Paper>
           )}
+
+          {/* Active Sessions */}
+          <Paper p="lg" withBorder>
+            <Stack gap="md">
+              <Group justify="space-between" align="center" wrap="wrap" gap="xs">
+                <Group gap="xs">
+                  <Text size="sm" fw={600}>
+                    Active Sessions
+                  </Text>
+                  {!loadingSessions && (
+                    <Badge size="xs" color="gray">
+                      {sessions.length}
+                    </Badge>
+                  )}
+                </Group>
+                <Group gap="xs" wrap="nowrap">
+                  <ActionIcon
+                    variant="default"
+                    size="sm"
+                    aria-label="Refresh active sessions"
+                    loading={loadingSessions}
+                    onClick={() => void loadSessions()}
+                  >
+                    <IconRefresh size={14} />
+                  </ActionIcon>
+                  <Button
+                    variant="light"
+                    color="red"
+                    size="xs"
+                    leftSection={<IconLogout size={14} />}
+                    disabled={loadingSessions || sessions.length === 0}
+                    onClick={() => setSignOutAllOpen(true)}
+                  >
+                    Sign out all
+                  </Button>
+                </Group>
+              </Group>
+
+              {sessionsError && (
+                <Alert color="red" icon={<IconAlertCircle size={16} />}>
+                  {sessionsError}
+                </Alert>
+              )}
+
+              {loadingSessions ? (
+                <Group justify="center" gap="sm" py="md">
+                  <Loader size="xs" color="cyan" />
+                  <Text size="xs" c="dimmed">
+                    Loading active sessions...
+                  </Text>
+                </Group>
+              ) : sessions.length === 0 ? (
+                <Text size="xs" c="dimmed">
+                  No active portal sessions found.
+                </Text>
+              ) : (
+                <Stack gap="xs">
+                  {sessions.map((s) => {
+                    const isMobile = isMobileDeviceLabel(s.deviceLabel);
+                    const DeviceIcon = isMobile ? IconDeviceMobile : IconDeviceDesktop;
+                    return (
+                      <Paper
+                        key={s.publicId}
+                        p="xs"
+                        radius="sm"
+                        withBorder
+                        bg="var(--mantine-color-dark-6)"
+                      >
+                        <Group justify="space-between" wrap="nowrap" gap="xs">
+                          <Group gap="xs" wrap="nowrap" style={{ minWidth: 0, flex: 1 }}>
+                            <DeviceIcon
+                              size={16}
+                              color="var(--mantine-color-cyan-4)"
+                              style={{ flexShrink: 0 }}
+                            />
+                            <div style={{ minWidth: 0 }}>
+                              <Group gap={6} wrap="wrap">
+                                <Text size="xs" fw={600} truncate>
+                                  {s.deviceLabel}
+                                </Text>
+                                {s.countryCode && (
+                                  <Badge size="xs" color="gray" variant="light">
+                                    {s.countryCode}
+                                  </Badge>
+                                )}
+                                {s.isCurrent && (
+                                  <Badge size="xs" color="teal">
+                                    Current
+                                  </Badge>
+                                )}
+                              </Group>
+                              <Text size="xs" c="dimmed">
+                                Last active {formatSessionTimestamp(s.lastSeenAt)} · Signed in{' '}
+                                {formatSessionTimestamp(s.createdAt)}
+                              </Text>
+                            </div>
+                          </Group>
+                          {!s.isCurrent && (
+                            <Button
+                              variant="subtle"
+                              color="red"
+                              size="compact-xs"
+                              loading={revokingSessionId === s.publicId}
+                              onClick={() => void handleRevokeSession(s)}
+                            >
+                              Sign out
+                            </Button>
+                          )}
+                        </Group>
+                      </Paper>
+                    );
+                  })}
+                </Stack>
+              )}
+            </Stack>
+          </Paper>
         </Stack>
       </Grid.Col>
+
+      <Modal
+        opened={signOutAllOpen}
+        onClose={() => setSignOutAllOpen(false)}
+        title="Sign Out All Devices"
+      >
+        <Stack gap="md">
+          <Text size="sm" c="dimmed">
+            This will immediately end all active WinterFur Manage sessions and your
+            WinterFur Identity SSO sessions across every device, including this browser.
+          </Text>
+          <Group justify="flex-end" gap="xs">
+            <Button
+              variant="default"
+              size="xs"
+              disabled={signingOutAll}
+              onClick={() => setSignOutAllOpen(false)}
+            >
+              Cancel
+            </Button>
+            <Button
+              color="red"
+              size="xs"
+              leftSection={<IconLogout size={14} />}
+              loading={signingOutAll}
+              onClick={() => void handleSignOutAllDevices()}
+            >
+              Sign Out All Devices
+            </Button>
+          </Group>
+        </Stack>
+      </Modal>
     </Grid>
   );
 }

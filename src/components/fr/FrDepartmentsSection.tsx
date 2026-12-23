@@ -3,6 +3,7 @@
 import React, { useMemo, useState } from 'react';
 import {
   ActionIcon,
+  Alert,
   Avatar,
   Badge,
   Button,
@@ -19,12 +20,14 @@ import {
   Tooltip,
 } from '@mantine/core';
 import {
+  IconAlertCircle,
   IconArrowDown,
   IconArrowsSort,
   IconArrowUp,
   IconEdit,
   IconEyeOff,
   IconPlus,
+  IconShieldLock,
   IconTrash,
 } from '@tabler/icons-react';
 import { getSafeAvatarUrl } from '@/lib/validation';
@@ -187,11 +190,24 @@ export function FrDepartmentsSection({
         return;
       }
       const deletedName = deleteDeptTarget.name;
+      const wasConfidential = deleteDeptTarget.isConfidential;
       setDeleteDeptTarget(null);
-      onStatusMessage({
-        type: 'success',
-        text: `Department "${deletedName}" deleted.`,
-      });
+      if (data.warning) {
+        onStatusMessage({
+          type: 'warning',
+          text: data.warning,
+        });
+      } else if (wasConfidential && (data.revokedUsersCount ?? 0) > 0) {
+        onStatusMessage({
+          type: 'success',
+          text: `Confidential department "${deletedName}" deleted (${data.revokedUsersCount} member session(s) immediately revoked).`,
+        });
+      } else {
+        onStatusMessage({
+          type: 'success',
+          text: `Department "${deletedName}" deleted.`,
+        });
+      }
       await onRefresh();
     } catch {
       onStatusMessage({
@@ -347,6 +363,21 @@ export function FrDepartmentsSection({
                             <Text size="sm" fw={600}>
                               {dept.name}
                             </Text>
+                            {dept.isConfidential && (
+                              <Tooltip
+                                label="Confidential (managed by Portal Admins): removing members or deleting this department immediately terminates portal & SSO sessions"
+                                withArrow
+                              >
+                                <Badge
+                                  size="xs"
+                                  color="orange"
+                                  leftSection={<IconShieldLock size={11} />}
+                                  style={{ flexShrink: 0 }}
+                                >
+                                  Confidential
+                                </Badge>
+                              </Tooltip>
+                            )}
                             {dept.hideFromOrgChart && (
                               <Tooltip label="Hidden from Org Chart & Crew Dashboard" withArrow>
                                 <Badge
@@ -551,6 +582,12 @@ export function FrDepartmentsSection({
             </strong>
             ? All associated crew assignments will also be removed.
           </Text>
+          {deleteDeptTarget?.isConfidential && (
+            <Alert color="red" icon={<IconAlertCircle size={16} />} title="Confidential department">
+              Deleting this Confidential department will immediately terminate active
+              WinterFur Manage &amp; Keycloak SSO sessions for all assigned members.
+            </Alert>
+          )}
           <Group justify="flex-end" gap="xs">
             <Button
               variant="default"

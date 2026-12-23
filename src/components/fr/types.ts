@@ -7,6 +7,7 @@ export interface DepartmentItem {
   name: string;
   parentDepartmentId: number | null;
   hideFromOrgChart: boolean;
+  isConfidential: boolean;
   keycloakGroupId: string | null;
   keycloakGroupName: string | null;
 }
@@ -15,6 +16,7 @@ export interface CrewRoleItem {
   departmentId: number;
   departmentName: string;
   hideFromOrgChart: boolean;
+  isConfidential: boolean;
   position: string;
   sortOrder: number;
 }
@@ -49,6 +51,6 @@ export interface FrUserItem {
 export type FrSection = 'crew' | 'departments' | 'skills';
 
 export interface FrStatusMessage {
-  type: 'success' | 'error';
+  type: 'success' | 'warning' | 'error';
   text: string;
 }

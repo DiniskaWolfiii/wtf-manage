@@ -30,6 +30,7 @@ import {
   IconPlus,
   IconRefresh,
   IconSearch,
+  IconShieldLock,
   IconTrash,
   IconUser,
   IconUserMinus,
@@ -229,10 +230,17 @@ export function FrCrewSection({
       }
       const username = demoteTarget.username;
       setDemoteTarget(null);
-      onStatusMessage({
-        type: 'success',
-        text: `"${username}" offboarded (re-login required).`,
-      });
+      if (data.warning) {
+        onStatusMessage({
+          type: 'warning',
+          text: data.warning,
+        });
+      } else {
+        onStatusMessage({
+          type: 'success',
+          text: `"${username}" offboarded and all active sessions revoked immediately.`,
+        });
+      }
       await onRefresh();
     } catch {
       onStatusMessage({
@@ -326,10 +334,22 @@ export function FrCrewSection({
       }
       const username = editingRolesUser.username;
       setEditingRolesUser(null);
-      onStatusMessage({
-        type: 'success',
-        text: `Departments updated for "${username}".`,
-      });
+      if (data.warning) {
+        onStatusMessage({
+          type: 'warning',
+          text: data.warning,
+        });
+      } else if (data.confidentialRevoked) {
+        onStatusMessage({
+          type: 'success',
+          text: `Departments updated for "${username}" — Confidential access removed and active sessions immediately revoked.`,
+        });
+      } else {
+        onStatusMessage({
+          type: 'success',
+          text: `Departments updated for "${username}".`,
+        });
+      }
       await onRefresh();
     } catch {
       onStatusMessage({
@@ -579,10 +599,20 @@ export function FrCrewSection({
                                 const label = r.position
                                   ? `${r.departmentName} · ${r.position}`
                                   : r.departmentName;
-                                return r.hideFromOrgChart ? (
+                                const tooltipParts: string[] = [];
+                                if (r.isConfidential) {
+                                  tooltipParts.push(
+                                    'Confidential: removal immediately terminates active sessions'
+                                  );
+                                }
+                                if (r.hideFromOrgChart) {
+                                  tooltipParts.push('Hidden from Org Chart & Crew Dashboard');
+                                }
+                                const hasMeta = r.isConfidential || r.hideFromOrgChart;
+                                return hasMeta ? (
                                   <Tooltip
                                     key={r.departmentId}
-                                    label="Hidden from Org Chart & Crew Dashboard"
+                                    label={tooltipParts.join(' · ')}
                                     withArrow
                                   >
                                     <Pill size="sm">
@@ -592,7 +622,16 @@ export function FrCrewSection({
                                         component="span"
                                         display="inline-flex"
                                       >
-                                        <IconEyeOff size={11} style={{ flexShrink: 0 }} />
+                                        {r.isConfidential && (
+                                          <IconShieldLock
+                                            size={11}
+                                            color="var(--mantine-color-orange-4)"
+                                            style={{ flexShrink: 0 }}
+                                          />
+                                        )}
+                                        {r.hideFromOrgChart && (
+                                          <IconEyeOff size={11} style={{ flexShrink: 0 }} />
+                                        )}
                                         <span>{label}</span>
                                       </Group>
                                     </Pill>

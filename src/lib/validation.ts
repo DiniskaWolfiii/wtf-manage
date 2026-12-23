@@ -107,7 +107,15 @@ export function getSafeAvatarUrl(rawUrl?: string): string | null {
   }
 }
 
-const BASIC_EMAIL_REGEX = /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/;
+const STRICT_EMAIL_REGEX =
+  /^[A-Za-z0-9.!#$%&'*+/=?^_`{|}~-]+@[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)+$/;
+
+export function isValidEmailAddress(raw: string): boolean {
+  const trimmed = raw.trim();
+  return trimmed.length > 0 && trimmed.length <= 190 && STRICT_EMAIL_REGEX.test(trimmed);
+}
+
+const BASIC_EMAIL_REGEX = STRICT_EMAIL_REGEX;
 const ISO_DATE_REGEX = /^\d{4}-\d{2}-\d{2}$/;
 
 function isValidCalendarDate(dateStr: string): boolean {
@@ -611,4 +619,210 @@ export function sanitizeOffboardPayload(body: unknown): { reason: string | null 
   }
   const trimmed = raw.trim().slice(0, MAX_REASON_LENGTH);
   return { reason: trimmed || null };
+}
+
+const MAX_BUDGET_NAME_LENGTH = 160;
+const MAX_BUDGET_TEXT_LENGTH = 2000;
+const MAX_BUDGET_AMOUNT_CENTS = 10_000_000_000; // 100,000,000.00 EUR
+const VALID_BUDGET_PRIORITIES = new Set(['low', 'medium', 'high', 'critical']);
+const VALID_BUDGET_STATUSES = new Set(['pending', 'approved', 'rejected']);
+
+export function sanitizeBudgetName(raw: unknown): string | null {
+  if (typeof raw !== 'string') return null;
+  const trimmed = raw.trim();
+  if (!trimmed || trimmed.length > MAX_BUDGET_NAME_LENGTH) return null;
+  return trimmed;
+}
+
+/**
+ * Parse a positive EUR amount (either `amount` in EUR or integer `amountCents`) into integer cents.
+ */
+export function sanitizeBudgetAmountCents(rawAmount: unknown, rawAmountCents?: unknown): number | null {
+  if (rawAmountCents !== undefined) {
+    if (
+      typeof rawAmountCents !== 'number' ||
+      !Number.isInteger(rawAmountCents) ||
+      rawAmountCents <= 0 ||
+      rawAmountCents > MAX_BUDGET_AMOUNT_CENTS
+    ) {
+      return null;
+    }
+    return rawAmountCents;
+  }
+
+  let numeric: number;
+  if (typeof rawAmount === 'number') {
+    numeric = rawAmount;
+  } else if (typeof rawAmount === 'string') {
+    const normalized = rawAmount.trim().replace(',', '.');
+    if (!normalized) return null;
+    numeric = Number(normalized);
+  } else {
+    return null;
+  }
+
+  if (!Number.isFinite(numeric) || numeric <= 0) {
+    return null;
+  }
+  const cents = Math.round(numeric * 100);
+  if (!Number.isSafeInteger(cents) || cents <= 0 || cents > MAX_BUDGET_AMOUNT_CENTS) {
+    return null;
+  }
+  return cents;
+}
+
+export function sanitizeBudgetPriority(
+  raw: unknown
+): 'low' | 'medium' | 'high' | 'critical' | null {
+  if (typeof raw !== 'string' || !VALID_BUDGET_PRIORITIES.has(raw)) {
+    return null;
+  }
+  return raw as 'low' | 'medium' | 'high' | 'critical';
+}
+
+export function sanitizeBudgetStatus(
+  raw: unknown
+): 'pending' | 'approved' | 'rejected' | null {
+  if (typeof raw !== 'string' || !VALID_BUDGET_STATUSES.has(raw)) {
+    return null;
+  }
+  return raw as 'pending' | 'approved' | 'rejected';
+}
+
+export function sanitizeBudgetYear(
+  raw: unknown,
+  options: { minYear: number; maxYear: number }
+): number | null {
+  const num =
+    typeof raw === 'number'
+      ? raw
+      : typeof raw === 'string' && /^\d{4}$/.test(raw.trim())
+      ? Number(raw.trim())
+      : NaN;
+  if (!Number.isInteger(num) || num < options.minYear || num > options.maxYear) {
+    return null;
+  }
+  return num;
+}
+
+export function sanitizeOptionalBudgetText(raw: unknown): string | null | undefined {
+  if (raw === undefined) return undefined;
+  if (raw === null) return null;
+  if (typeof raw !== 'string') return undefined;
+  const trimmed = raw.trim();
+  if (trimmed.length > MAX_BUDGET_TEXT_LENGTH) return undefined;
+  return trimmed || null;
+}
+
+const MAX_EMAIL_SENDER_NAME_LENGTH = 120;
+const MAX_EMAIL_SUBJECT_LENGTH = 255;
+const MAX_EMAIL_HEADLINE_LENGTH = 255;
+const MAX_EMAIL_BODY_LENGTH = 4000;
+const EMAIL_HEADER_CONTROL_REGEX = /[\r\n\x00-\x1F\x7F]/;
+
+export function sanitizeEmailGlobalSettingsPayload(raw: unknown): {
+  enabled: boolean;
+  senderName: string;
+  replyTo: string;
+} | null {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
+    return null;
+  }
+  const input = raw as Record<string, unknown>;
+  if (typeof input.enabled !== 'boolean') {
+    return null;
+  }
+
+  const rawSenderName = input.senderName ?? '';
+  if (typeof rawSenderName !== 'string') {
+    return null;
+  }
+  const senderName = rawSenderName.trim();
+  if (
+    senderName.length > MAX_EMAIL_SENDER_NAME_LENGTH ||
+    EMAIL_HEADER_CONTROL_REGEX.test(senderName)
+  ) {
+    return null;
+  }
+
+  const rawReplyTo = input.replyTo ?? '';
+  if (typeof rawReplyTo !== 'string') {
+    return null;
+  }
+  const replyTo = rawReplyTo.trim();
+  if (replyTo.length > 0) {
+    if (
+      replyTo.length > 190 ||
+      EMAIL_HEADER_CONTROL_REGEX.test(replyTo) ||
+      !BASIC_EMAIL_REGEX.test(replyTo)
+    ) {
+      return null;
+    }
+  }
+
+  return {
+    enabled: input.enabled,
+    senderName,
+    replyTo,
+  };
+}
+
+export function sanitizeEmailTemplatePayload(
+  raw: unknown,
+  options?: { requireEnabled?: boolean }
+): {
+  enabled?: boolean;
+  subject: string;
+  headline: string;
+  body: string;
+} | null {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
+    return null;
+  }
+  const input = raw as Record<string, unknown>;
+
+  let enabled: boolean | undefined;
+  if (options?.requireEnabled) {
+    if (typeof input.enabled !== 'boolean') {
+      return null;
+    }
+    enabled = input.enabled;
+  } else if (input.enabled !== undefined) {
+    if (typeof input.enabled !== 'boolean') {
+      return null;
+    }
+    enabled = input.enabled;
+  }
+
+  if (typeof input.subject !== 'string') return null;
+  const subject = input.subject.trim();
+  if (
+    !subject ||
+    subject.length > MAX_EMAIL_SUBJECT_LENGTH ||
+    EMAIL_HEADER_CONTROL_REGEX.test(subject)
+  ) {
+    return null;
+  }
+
+  if (typeof input.headline !== 'string') return null;
+  const headline = input.headline.trim();
+  if (
+    headline.length > MAX_EMAIL_HEADLINE_LENGTH ||
+    EMAIL_HEADER_CONTROL_REGEX.test(headline)
+  ) {
+    return null;
+  }
+
+  if (typeof input.body !== 'string') return null;
+  const body = input.body.replace(/\r\n/g, '\n').trim();
+  if (!body || body.length > MAX_EMAIL_BODY_LENGTH) {
+    return null;
+  }
+
+  return {
+    ...(enabled !== undefined ? { enabled } : {}),
+    subject,
+    headline,
+    body,
+  };
 }

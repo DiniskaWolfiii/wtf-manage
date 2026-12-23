@@ -23,3 +23,13 @@ export function notifyError(message: string, title = 'Error') {
     autoClose: 5000,
   });
 }
+
+export function notifyWarning(message: string, title = 'Warning') {
+  notifications.show({
+    title,
+    message,
+    color: 'yellow',
+    icon: <IconAlertCircle size={16} />,
+    autoClose: 7000,
+  });
+}

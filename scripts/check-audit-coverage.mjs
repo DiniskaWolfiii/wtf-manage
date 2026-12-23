@@ -8,6 +8,8 @@ const MUTATING_EXPORT_REGEX = /export\s+async\s+function\s+(POST|PUT|PATCH|DELET
 const ALLOWLIST = new Set([
   'src/app/api/auth/[...nextauth]/route.ts',
   'src/app/api/auth/logout/route.ts',
+  // Read-only server-side email preview renderer (no state mutation or dispatch)
+  'src/app/api/admin/email/preview/route.ts',
 ]);
 
 function walkRouteFiles(dir, out = []) {

@@ -21,6 +21,7 @@ import {
   IconArrowDown,
   IconArrowUp,
   IconLink,
+  IconMail,
   IconPlus,
   IconSettings,
   IconShieldLock,
@@ -36,6 +37,7 @@ import { notifyError, notifySuccess } from '@/lib/notify';
 import { PageHeader } from '@/components/ui/PageHeader';
 import { AdminDepartmentMapping } from '@/components/AdminDepartmentMapping';
 import { AdminPermissionsMapping } from '@/components/AdminPermissionsMapping';
+import { AdminEmailSettings } from '@/components/admin/AdminEmailSettings';
 
 export function AdminSettingsWorkspace({
   conventionName,
@@ -156,6 +158,9 @@ export function AdminSettingsWorkspace({
             </Tabs.Tab>
             <Tabs.Tab value="permissions" leftSection={<IconShieldLock size={15} />}>
               Permissions
+            </Tabs.Tab>
+            <Tabs.Tab value="email" leftSection={<IconMail size={15} />}>
+              Email
             </Tabs.Tab>
           </Tabs.List>
 
@@ -305,6 +310,10 @@ export function AdminSettingsWorkspace({
 
           <Tabs.Panel value="permissions">
             <AdminPermissionsMapping />
+          </Tabs.Panel>
+
+          <Tabs.Panel value="email">
+            <AdminEmailSettings />
           </Tabs.Panel>
         </Tabs>
       </Stack>

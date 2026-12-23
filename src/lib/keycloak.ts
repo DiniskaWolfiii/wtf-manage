@@ -8,6 +8,7 @@ export interface KeycloakUserProfile {
   lastName: string;
   email: string;
   emailVerified?: boolean;
+  enabled?: boolean;
   attributes?: Record<string, string[]>;
 }
 
@@ -440,6 +441,49 @@ export async function logoutKeycloakUser(userId: string): Promise<boolean> {
   }
 }
 
+/**
+ * Terminate a single Keycloak SSO session by its OIDC `sid`.
+ */
+export async function logoutKeycloakSession(keycloakSid: string): Promise<boolean> {
+  if (!isSafePathSegment(keycloakSid)) {
+    return false;
+  }
+
+  let baseUrl: string;
+  let realm: string;
+  try {
+    ({ baseUrl, realm } = getKeycloakUrls());
+  } catch (err) {
+    console.error((err as Error).message);
+    return false;
+  }
+
+  const adminToken = await getAdminToken();
+  if (!adminToken) {
+    return false;
+  }
+
+  try {
+    const res = await fetch(
+      `${baseUrl}/admin/realms/${encodeURIComponent(realm)}/sessions/${encodeURIComponent(keycloakSid)}`,
+      {
+        method: 'DELETE',
+        headers: { Authorization: `Bearer ${adminToken}` },
+        cache: 'no-store',
+        signal: AbortSignal.timeout(KEYCLOAK_FETCH_TIMEOUT_MS),
+      }
+    );
+
+    if (res.status === 401) {
+      cachedAdminToken = null;
+    }
+    return res.ok || res.status === 204 || res.status === 404;
+  } catch (err) {
+    console.error('[Keycloak] Error revoking single Keycloak session:', err);
+    return false;
+  }
+}
+
 function mapKeycloakToProfile(data: KeycloakUserProfile): UserProfileData {
   const getAttr = (key: string): string => {
     return data.attributes?.[key]?.[0] || '';
@@ -649,6 +693,15 @@ export interface KeycloakGroupSummary {
   id: string;
   name: string;
   path: string;
+}
+
+export interface KeycloakEmailRecipient {
+  id: string;
+  username: string;
+  displayName: string;
+  email: string;
+  emailVerified: boolean;
+  enabled: boolean;
 }
 
 /**
@@ -899,6 +952,149 @@ export async function getGroupMemberIds(groupId: string): Promise<Set<string> | 
     return members;
   } catch (err) {
     console.error('[Keycloak] Error fetching group members:', err);
+    return null;
+  }
+}
+
+interface RawKeycloakGroupMember {
+  id?: string;
+  username?: string;
+  firstName?: string;
+  lastName?: string;
+  email?: string;
+  emailVerified?: boolean;
+  enabled?: boolean;
+  attributes?: Record<string, string[]>;
+}
+
+function mapKeycloakEmailRecipient(raw: RawKeycloakGroupMember): KeycloakEmailRecipient | null {
+  if (!raw.id || !raw.username) {
+    return null;
+  }
+  const nickname = raw.attributes?.nickname?.[0]?.trim();
+  const displayName = nickname || raw.firstName?.trim() || raw.username;
+  return {
+    id: raw.id,
+    username: raw.username,
+    displayName,
+    email: (raw.email || '').trim(),
+    emailVerified: Boolean(raw.emailVerified),
+    enabled: raw.enabled !== false,
+  };
+}
+
+/**
+ * Fetch all members of a Keycloak group including email, verification, and enabled status
+ * in a single paginated Admin REST call (avoids N+1 user lookups).
+ */
+export async function getGroupMembersWithEmail(
+  groupId: string
+): Promise<KeycloakEmailRecipient[] | null> {
+  let baseUrl: string;
+  let realm: string;
+  try {
+    ({ baseUrl, realm } = getKeycloakUrls());
+  } catch (err) {
+    console.error((err as Error).message);
+    return null;
+  }
+
+  const adminToken = await getAdminToken();
+  if (!adminToken || !isSafePathSegment(groupId)) {
+    return null;
+  }
+
+  const recipients: KeycloakEmailRecipient[] = [];
+  const pageSize = 100;
+  let first = 0;
+
+  try {
+    for (let page = 0; page < MAX_KEYCLOAK_USER_PAGES; page++) {
+      const res = await fetch(
+        `${baseUrl}/admin/realms/${encodeURIComponent(realm)}/groups/${encodeURIComponent(groupId)}/members?first=${first}&max=${pageSize}&briefRepresentation=false`,
+        {
+          headers: { Authorization: `Bearer ${adminToken}` },
+          cache: 'no-store',
+          signal: AbortSignal.timeout(KEYCLOAK_FETCH_TIMEOUT_MS),
+        }
+      );
+
+      if (res.status === 401) {
+        cachedAdminToken = null;
+        return null;
+      }
+      if (!res.ok) {
+        console.warn(`[Keycloak] Failed to fetch group members with email: ${res.status}`);
+        return null;
+      }
+
+      const batch = (await res.json()) as RawKeycloakGroupMember[];
+      for (const item of batch) {
+        const mapped = mapKeycloakEmailRecipient(item);
+        if (mapped) {
+          recipients.push(mapped);
+        }
+      }
+
+      if (batch.length < pageSize) {
+        break;
+      }
+      first += pageSize;
+    }
+
+    return recipients;
+  } catch (err) {
+    console.error('[Keycloak] Error fetching group members with email:', err);
+    return null;
+  }
+}
+
+/**
+ * Fetch a single Keycloak user's email, verification, and enabled status via Admin REST API.
+ */
+export async function fetchKeycloakUserEmailRecipient(
+  userId: string
+): Promise<KeycloakEmailRecipient | null> {
+  if (!isSafePathSegment(userId)) {
+    return null;
+  }
+
+  let baseUrl: string;
+  let realm: string;
+  try {
+    ({ baseUrl, realm } = getKeycloakUrls());
+  } catch (err) {
+    console.error((err as Error).message);
+    return null;
+  }
+
+  const adminToken = await getAdminToken();
+  if (!adminToken) {
+    return null;
+  }
+
+  try {
+    const res = await fetch(
+      `${baseUrl}/admin/realms/${encodeURIComponent(realm)}/users/${encodeURIComponent(userId)}`,
+      {
+        headers: { Authorization: `Bearer ${adminToken}` },
+        cache: 'no-store',
+        signal: AbortSignal.timeout(KEYCLOAK_FETCH_TIMEOUT_MS),
+      }
+    );
+
+    if (res.status === 401) {
+      cachedAdminToken = null;
+      return null;
+    }
+    if (!res.ok) {
+      return null;
+    }
+
+    const data = (await res.json()) as RawKeycloakGroupMember;
+    return mapKeycloakEmailRecipient({ ...data, id: data.id || userId });
+  } catch (err) {
+    console.error('[Keycloak] Error fetching user email recipient:', err);
     return null;
   }
 }

@@ -1,5 +1,7 @@
 export type PortalPermission =
   | 'crew.dashboard.view'
+  | 'budget.request'
+  | 'budget.manage'
   | 'fr.crew.view'
   | 'fr.crew.manage'
   | 'fr.departments.view'
@@ -13,6 +15,7 @@ export type PortalPermission =
 
 export type PermissionSection =
   | 'Crew & Org Chart'
+  | 'Budgets'
   | 'Furry Resources'
   | 'Audit Logs'
   | 'Administration';
@@ -26,6 +29,7 @@ export interface PermissionDefinition {
 
 export const PERMISSION_SECTIONS: PermissionSection[] = [
   'Crew & Org Chart',
+  'Budgets',
   'Furry Resources',
   'Audit Logs',
   'Administration',
@@ -37,6 +41,20 @@ export const PERMISSION_DEFINITIONS: PermissionDefinition[] = [
     section: 'Crew & Org Chart',
     label: 'View Crew & Org Chart',
     description: 'Access to the Crew Dashboard (/crew) and Organization Chart (/crew/org-chart).',
+  },
+  {
+    key: 'budget.request',
+    section: 'Budgets',
+    label: 'Request Department Budgets',
+    description:
+      'Access /budgets to submit new budgets and view active & archived budgets for directly assigned departments.',
+  },
+  {
+    key: 'budget.manage',
+    section: 'Budgets',
+    label: 'Manage All Budgets (Accounting)',
+    description:
+      'Full access to all department budgets (active & archive): create, edit, approve/reject, delete, and mark new requests as read.',
   },
   {
     key: 'fr.crew.view',
@@ -106,6 +124,8 @@ export type PermissionMappings = Record<PortalPermission, string[]>;
 
 export const DEFAULT_PERMISSION_MAPPINGS: PermissionMappings = {
   'crew.dashboard.view': [],
+  'budget.request': [],
+  'budget.manage': [],
   'fr.crew.view': [],
   'fr.crew.manage': [],
   'fr.departments.view': [],

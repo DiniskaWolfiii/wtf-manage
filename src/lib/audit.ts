@@ -23,14 +23,26 @@ export type AuditAction =
   | 'profile.updated'
   | 'profile.avatar_updated'
   | 'profile.email_verification_sent'
-  | 'profile.passkey_deleted';
+  | 'profile.passkey_deleted'
+  | 'profile.session_revoked'
+  | 'profile.all_sessions_revoked'
+  | 'auth.backchannel_logout'
+  | 'budget.created'
+  | 'budget.updated'
+  | 'budget.status_changed'
+  | 'budget.read_updated'
+  | 'budget.deleted'
+  | 'email.settings_updated'
+  | 'email.template_updated'
+  | 'email.template_reset'
+  | 'email.test_sent';
 
 export interface RecordAuditLogInput {
   category: AuditCategory;
   action: AuditAction;
   actorUserId?: string | null;
   actorUsername?: string | null;
-  targetType?: 'user' | 'department' | 'skill' | 'settings' | 'permissions' | 'credential' | 'session' | null;
+  targetType?: 'user' | 'department' | 'skill' | 'budget' | 'settings' | 'permissions' | 'credential' | 'session' | 'email' | null;
   targetId?: string | null;
   targetLabel?: string | null;
   summary: string;

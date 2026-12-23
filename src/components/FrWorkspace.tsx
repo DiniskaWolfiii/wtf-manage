@@ -8,7 +8,7 @@ import { FrCrewSection } from '@/components/fr/FrCrewSection';
 import { FrDepartmentsSection } from '@/components/fr/FrDepartmentsSection';
 import { FrSkillsSection } from '@/components/fr/FrSkillsSection';
 import { PageHeader } from '@/components/ui/PageHeader';
-import { notifyError, notifySuccess } from '@/lib/notify';
+import { notifyError, notifySuccess, notifyWarning } from '@/lib/notify';
 import type {
   DepartmentItem,
   FrSection,
@@ -46,16 +46,24 @@ export function FrWorkspace({
   const [departments, setDepartments] = useState<DepartmentItem[]>([]);
   const [skillsCatalog, setSkillsCatalog] = useState<SkillCatalogItem[]>([]);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
+  const [warningMessage, setWarningMessage] = useState<string | null>(null);
 
   const handleStatusMessage = useCallback((msg: FrStatusMessage | null) => {
     if (!msg) {
       setErrorMessage(null);
+      setWarningMessage(null);
       return;
     }
     if (msg.type === 'success') {
       setErrorMessage(null);
+      setWarningMessage(null);
       notifySuccess(msg.text);
+    } else if (msg.type === 'warning') {
+      setErrorMessage(null);
+      setWarningMessage(msg.text);
+      notifyWarning(msg.text);
     } else {
+      setWarningMessage(null);
       setErrorMessage(msg.text);
       notifyError(msg.text);
     }
@@ -132,7 +140,7 @@ export function FrWorkspace({
         title={`Furry Resources — ${SECTION_TITLES[section]}`}
         tooltip={
           section !== 'skills'
-            ? 'Changes to Crew status (wtf-crew) or Keycloak-mapped departments take effect for the affected user after a re-login.'
+            ? 'Crew offboarding and removal from Confidential departments immediately revoke active portal & SSO sessions. Standard department changes sync silently in WinterFur Manage.'
             : undefined
         }
         actions={
@@ -156,6 +164,12 @@ export function FrWorkspace({
           Keycloak group <code>wtf-crew</code> was not found. Verify in Keycloak Admin
           that the group exists and the service account has <code>query-groups</code>,{' '}
           <code>view-users</code>, and <code>manage-users</code>.
+        </Alert>
+      )}
+
+      {warningMessage && (
+        <Alert color="yellow" icon={<IconAlertCircle size={16} />}>
+          {warningMessage}
         </Alert>
       )}
 

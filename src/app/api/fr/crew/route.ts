@@ -71,6 +71,7 @@ export async function GET() {
         departmentId: number;
         departmentName: string;
         hideFromOrgChart: boolean;
+        isConfidential: boolean;
         position: string;
         sortOrder: number;
       }>
@@ -81,6 +82,7 @@ export async function GET() {
         departmentId: a.departmentId,
         departmentName: a.departmentName,
         hideFromOrgChart: a.hideFromOrgChart,
+        isConfidential: a.isConfidential,
         position: a.position,
         sortOrder: a.sortOrder,
       });

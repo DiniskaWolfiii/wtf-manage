@@ -51,6 +51,8 @@ export function getConfiguredAdminGroup(): string | null {
 function createEmptyMappings(): PermissionMappings {
   return {
     'crew.dashboard.view': [],
+    'budget.request': [],
+    'budget.manage': [],
     'fr.crew.view': [],
     'fr.crew.manage': [],
     'fr.departments.view': [],

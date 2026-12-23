@@ -34,12 +34,13 @@ import {
   IconHistory,
   IconInfoCircle,
   IconPlus,
+  IconShieldLock,
   IconTrash,
   IconUserCheck,
   IconUserMinus,
 } from '@tabler/icons-react';
 import type { UserProfileData } from '@/lib/keycloak';
-import { notifyError, notifySuccess } from '@/lib/notify';
+import { notifyError, notifySuccess, notifyWarning } from '@/lib/notify';
 import { getSafeAvatarUrl } from '@/lib/validation';
 import type {
   CrewLifecycleEvent,
@@ -268,6 +269,11 @@ export function FrCrewDetailView({
     [skillsCatalog]
   );
 
+  const confidentialRoleNames = useMemo(
+    () => roles.filter((r) => r.isConfidential).map((r) => r.departmentName),
+    [roles]
+  );
+
   const effectiveStatus: CrewStatus =
     crewProfile?.status ?? (isCrew ? 'active' : 'offboarded');
   const statusBadge = getStatusBadgeProps(effectiveStatus);
@@ -345,7 +351,11 @@ export function FrCrewDetailView({
           return;
         }
         setStatusModalOpen(false);
-        notifySuccess('Crew member offboarded.');
+        if (data.warning) {
+          notifyWarning(data.warning);
+        } else {
+          notifySuccess('Crew member offboarded and all active sessions revoked immediately.');
+        }
         await loadDetail();
         return;
       }
@@ -472,7 +482,15 @@ export function FrCrewDetailView({
         return;
       }
       setRolesModalOpen(false);
-      notifySuccess('Departments updated.');
+      if (data.warning) {
+        notifyWarning(data.warning);
+      } else if (data.confidentialRevoked) {
+        notifySuccess(
+          'Departments updated — Confidential access removed and active sessions immediately revoked.'
+        );
+      } else {
+        notifySuccess('Departments updated.');
+      }
       await loadDetail();
     } catch {
       reportActionError('Network error while updating departments.');
@@ -802,6 +820,20 @@ export function FrCrewDetailView({
                     </Grid.Col>
                   </Grid>
 
+                  {formStatus === 'on_leave' && confidentialRoleNames.length > 0 && (
+                    <Alert
+                      color="yellow"
+                      icon={<IconAlertCircle size={16} />}
+                      title="Confidential access remains active"
+                    >
+                      This crew member belongs to Confidential department(s):{' '}
+                      <strong>{confidentialRoleNames.join(', ')}</strong>. Setting status to{' '}
+                      <strong>On Leave</strong> is informational only and does{' '}
+                      <strong>not</strong> revoke access. Remove the department or offboard the
+                      member to immediately revoke access.
+                    </Alert>
+                  )}
+
                   <Textarea
                     label="Internal FR Notes"
                     placeholder="Internal notes for Furry Resources..."
@@ -866,6 +898,23 @@ export function FrCrewDetailView({
                               <Text size="sm" fw={600}>
                                 {r.departmentName}
                               </Text>
+                              {r.isConfidential && (
+                                <Tooltip
+                                  label="Confidential: removal immediately terminates active portal & SSO sessions"
+                                  multiline
+                                  maw={320}
+                                  withArrow
+                                >
+                                  <Badge
+                                    size="xs"
+                                    color="indigo"
+                                    leftSection={<IconShieldLock size={11} />}
+                                    style={{ flexShrink: 0 }}
+                                  >
+                                    Confidential
+                                  </Badge>
+                                </Tooltip>
+                              )}
                               {r.hideFromOrgChart && (
                                 <Tooltip label="Hidden from Org Chart & Crew Dashboard" withArrow>
                                   <Badge
@@ -1023,6 +1072,20 @@ export function FrCrewDetailView({
                   : []),
               ]}
             />
+
+            {modalStatus === 'on_leave' && confidentialRoleNames.length > 0 && (
+              <Alert
+                color="yellow"
+                icon={<IconAlertCircle size={16} />}
+                title="Confidential access will NOT be revoked"
+              >
+                This crew member belongs to Confidential department(s):{' '}
+                <strong>{confidentialRoleNames.join(', ')}</strong>. Setting status to{' '}
+                <strong>On Leave</strong> does <strong>not</strong> remove Keycloak groups or
+                active sessions. Remove the department or choose <strong>Offboarded</strong> to
+                revoke access immediately.
+              </Alert>
+            )}
 
             {modalStatus !== 'offboarded' && (
               <TextInput

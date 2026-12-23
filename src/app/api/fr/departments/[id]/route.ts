@@ -3,6 +3,7 @@ import { recordAuditLog } from '@/lib/audit';
 import {
   deleteDepartment,
   getDepartmentById,
+  getDepartmentMemberIds,
   getDepartmentMemberIdsExclusiveToGroup,
   updateDepartment,
   wouldCreateDepartmentCycle,
@@ -10,6 +11,10 @@ import {
 import { listKeycloakGroups, removeUserFromGroup } from '@/lib/keycloak';
 import { isPrivilegedPortalGroup } from '@/lib/permissions';
 import { requireSessionPermission } from '@/lib/server-auth';
+import {
+  revokeUserAccessImmediately,
+  syncUserActiveSessionsFromKeycloak,
+} from '@/lib/sessions';
 import { sanitizeDepartmentName } from '@/lib/validation';
 
 function parseDepartmentId(rawId: string): number | null {
@@ -164,6 +169,9 @@ export async function DELETE(
       return NextResponse.json({ error: 'Department not found' }, { status: 404 });
     }
 
+    const allMemberIds = dept.isConfidential ? await getDepartmentMemberIds(id) : [];
+    let exclusiveMemberIds: string[] = [];
+
     if (dept.keycloakGroupId) {
       const kcGroups = await listKeycloakGroups();
       if (!kcGroups) {
@@ -179,8 +187,11 @@ export async function DELETE(
         dept.keycloakGroupName ?? '',
       ].filter(Boolean);
       if (!(await isPrivilegedPortalGroup(candidates))) {
-        const memberIds = await getDepartmentMemberIdsExclusiveToGroup(id, dept.keycloakGroupId);
-        for (const userId of memberIds) {
+        exclusiveMemberIds = await getDepartmentMemberIdsExclusiveToGroup(
+          id,
+          dept.keycloakGroupId
+        );
+        for (const userId of exclusiveMemberIds) {
           const removed = await removeUserFromGroup(userId, dept.keycloakGroupId);
           if (!removed) {
             return NextResponse.json(
@@ -194,6 +205,28 @@ export async function DELETE(
 
     await deleteDepartment(id);
 
+    let revokedUsersCount = 0;
+    let failedKeycloakLogouts = 0;
+
+    if (dept.isConfidential && allMemberIds.length > 0) {
+      for (const userId of allMemberIds) {
+        const { keycloakSessionsRevoked } = await revokeUserAccessImmediately(userId);
+        revokedUsersCount += 1;
+        if (!keycloakSessionsRevoked) {
+          failedKeycloakLogouts += 1;
+        }
+      }
+    } else if (exclusiveMemberIds.length > 0) {
+      await Promise.allSettled(
+        exclusiveMemberIds.map((uid) => syncUserActiveSessionsFromKeycloak(uid))
+      );
+    }
+
+    const warning =
+      failedKeycloakLogouts > 0
+        ? `Deleted confidential department and terminated local portal sessions for ${revokedUsersCount} member(s), but Keycloak SSO logout failed for ${failedKeycloakLogouts} user(s).`
+        : null;
+
     await recordAuditLog({
       category: 'fr',
       action: 'department.deleted',
@@ -202,11 +235,23 @@ export async function DELETE(
       targetType: 'department',
       targetId: String(dept.id),
       targetLabel: dept.name,
-      summary: `Deleted department "${dept.name}"`,
-      metadata: { keycloakGroupName: dept.keycloakGroupName },
+      summary: dept.isConfidential
+        ? `Deleted confidential department "${dept.name}" (${revokedUsersCount} member session(s) revoked)`
+        : `Deleted department "${dept.name}"`,
+      metadata: {
+        keycloakGroupName: dept.keycloakGroupName,
+        isConfidential: dept.isConfidential,
+        revokedUsersCount,
+        failedKeycloakLogouts,
+      },
     });
 
-    return NextResponse.json({ ok: true });
+    return NextResponse.json({
+      ok: true,
+      revokedUsersCount,
+      failedKeycloakLogouts,
+      ...(warning ? { warning } : {}),
+    });
   } catch (err) {
     console.error('[API] DELETE /api/fr/departments/[id] failed:', (err as Error).message);
     return NextResponse.json({ error: 'Failed to delete department' }, { status: 500 });

@@ -1,14 +1,17 @@
 import { headers } from 'next/headers';
 import { NextResponse } from 'next/server';
-import { getToken, type JWT } from 'next-auth/jwt';
-import { auth, getCachedRefreshedToken } from '@/auth';
+import { getToken } from 'next-auth/jwt';
+import { auth } from '@/auth';
 import { resolveUserPermissions } from '@/lib/permissions';
 import type { PortalPermission } from '@/lib/permission-types';
+import { getServerSessionByRawId, type ServerSessionRecord } from '@/lib/sessions';
 
-const ABSOLUTE_SESSION_MAX_AGE_MS = 12 * 60 * 60 * 1000;
 const TOKEN_REFRESH_BUFFER_MS = 30 * 1000;
 
-async function getRawServerToken(): Promise<JWT | null> {
+/**
+ * Reads the opaque `sessionId` stored inside the encrypted Auth.js cookie for the current request.
+ */
+export async function getCurrentSessionRawId(): Promise<string | null> {
   const secret = process.env.AUTH_SECRET || process.env.NEXTAUTH_SECRET;
   if (!secret) {
     return null;
@@ -26,60 +29,47 @@ async function getRawServerToken(): Promise<JWT | null> {
     secureCookie,
   });
 
-  if (!token) {
+  if (!token || typeof token.sessionId !== 'string' || !token.sessionId) {
     return null;
   }
 
-  if (
-    typeof token.loginAt !== 'number' ||
-    !Number.isFinite(token.loginAt) ||
-    Date.now() - token.loginAt > ABSOLUTE_SESSION_MAX_AGE_MS
-  ) {
+  return token.sessionId;
+}
+
+async function getCurrentServerSession(): Promise<ServerSessionRecord | null> {
+  const rawSessionId = await getCurrentSessionRawId();
+  if (!rawSessionId) {
     return null;
   }
-
-  return token;
+  return getServerSessionByRawId(rawSessionId);
 }
 
 /**
- * Retrieve the user's Keycloak access token on the server from the encrypted Auth.js JWT cookie
- * without triggering an unpersisted refresh token rotation (compatible with Keycloak Revoke Refresh Token).
+ * Retrieve the user's Keycloak access token on the server from MySQL `portal_sessions`.
  */
 export async function getServerAccessToken(): Promise<string | undefined> {
-  const token = await getRawServerToken();
-  if (!token) {
+  const serverSession = await getCurrentServerSession();
+  if (!serverSession || !serverSession.accessToken) {
     return undefined;
   }
 
-  if (typeof token.expiresAt === 'number' && Date.now() >= token.expiresAt - TOKEN_REFRESH_BUFFER_MS) {
-    if (typeof token.refreshToken === 'string' && token.refreshToken) {
-      const cached = getCachedRefreshedToken(token.refreshToken);
-      if (cached) {
-        return cached.accessToken;
-      }
-    }
+  if (Date.now() >= serverSession.accessExpiresAt - TOKEN_REFRESH_BUFFER_MS) {
     return undefined;
   }
 
-  return typeof token.accessToken === 'string' ? token.accessToken : undefined;
+  return serverSession.accessToken;
 }
 
 /**
- * Retrieve the user's Keycloak ID token on the server for federated OIDC RP-Initiated Logout.
- * Does NOT trigger a token refresh (OIDC logout accepts expired id_token_hint).
+ * Retrieve the user's Keycloak ID token on the server from MySQL `portal_sessions`
+ * for federated OIDC RP-Initiated Logout (OIDC logout accepts expired id_token_hint).
  */
 export async function getServerIdToken(): Promise<string | undefined> {
-  const token = await getRawServerToken();
-  if (!token) {
+  const serverSession = await getCurrentServerSession();
+  if (!serverSession || !serverSession.idToken) {
     return undefined;
   }
-  if (typeof token.refreshToken === 'string' && token.refreshToken) {
-    const cached = getCachedRefreshedToken(token.refreshToken);
-    if (cached?.idToken) {
-      return cached.idToken;
-    }
-  }
-  return typeof token.idToken === 'string' ? token.idToken : undefined;
+  return serverSession.idToken;
 }
 
 export interface AuthenticatedSessionUser {
@@ -92,8 +82,9 @@ export interface AuthenticatedSessionUser {
 }
 
 /**
- * Loads the current Auth.js session and resolves the user's effective portal permissions
- * on the server from their Keycloak groups. Returns `null` if unauthenticated.
+ * Loads the current Auth.js session (backed by MySQL `portal_sessions`) and resolves
+ * the user's effective portal permissions on the server from their Keycloak groups.
+ * Returns `null` if unauthenticated.
  */
 export async function getSessionWithPermissions(): Promise<AuthenticatedSessionUser | null> {
   const session = await auth();

@@ -901,11 +901,13 @@ export function FrCrewDetailView({
                               {r.isConfidential && (
                                 <Tooltip
                                   label="Confidential: removal immediately terminates active portal & SSO sessions"
+                                  multiline
+                                  maw={320}
                                   withArrow
                                 >
                                   <Badge
                                     size="xs"
-                                    color="orange"
+                                    color="indigo"
                                     leftSection={<IconShieldLock size={11} />}
                                     style={{ flexShrink: 0 }}
                                   >

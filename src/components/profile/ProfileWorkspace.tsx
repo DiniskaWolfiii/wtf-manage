@@ -979,7 +979,7 @@ export function ProfileWorkspace({
             <Stack gap="md">
               <Group justify="space-between" align="center" wrap="wrap" gap="xs">
                 <Group gap="xs">
-                  <Text size="sm" fw={600}>
+                  <Text size="sm" fw={700}>
                     Active Sessions
                   </Text>
                   {!loadingSessions && (
@@ -991,7 +991,7 @@ export function ProfileWorkspace({
                 <Group gap="xs" wrap="nowrap">
                   <ActionIcon
                     variant="default"
-                    size="sm"
+                    size="input-xs"
                     aria-label="Refresh active sessions"
                     loading={loadingSessions}
                     onClick={() => void loadSessions()}
@@ -1019,8 +1019,8 @@ export function ProfileWorkspace({
 
               {loadingSessions ? (
                 <Group justify="center" gap="sm" py="md">
-                  <Loader size="xs" color="cyan" />
-                  <Text size="xs" c="dimmed">
+                  <Loader size="sm" color="cyan" />
+                  <Text size="sm" c="dimmed">
                     Loading active sessions...
                   </Text>
                 </Group>
@@ -1075,6 +1075,7 @@ export function ProfileWorkspace({
                               variant="subtle"
                               color="red"
                               size="compact-xs"
+                              style={{ flexShrink: 0 }}
                               loading={revokingSessionId === s.publicId}
                               onClick={() => void handleRevokeSession(s)}
                             >

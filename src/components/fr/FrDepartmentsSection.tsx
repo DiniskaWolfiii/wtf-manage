@@ -366,11 +366,13 @@ export function FrDepartmentsSection({
                             {dept.isConfidential && (
                               <Tooltip
                                 label="Confidential (managed by Portal Admins): removing members or deleting this department immediately terminates portal & SSO sessions"
+                                multiline
+                                maw={320}
                                 withArrow
                               >
                                 <Badge
                                   size="xs"
-                                  color="orange"
+                                  color="indigo"
                                   leftSection={<IconShieldLock size={11} />}
                                   style={{ flexShrink: 0 }}
                                 >

@@ -613,6 +613,8 @@ export function FrCrewSection({
                                   <Tooltip
                                     key={r.departmentId}
                                     label={tooltipParts.join(' · ')}
+                                    multiline
+                                    maw={320}
                                     withArrow
                                   >
                                     <Pill size="sm">
@@ -625,7 +627,7 @@ export function FrCrewSection({
                                         {r.isConfidential && (
                                           <IconShieldLock
                                             size={11}
-                                            color="var(--mantine-color-orange-4)"
+                                            color="var(--mantine-color-indigo-4)"
                                             style={{ flexShrink: 0 }}
                                           />
                                         )}

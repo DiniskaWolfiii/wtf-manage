@@ -278,11 +278,13 @@ export function AdminDepartmentMapping() {
                           {dept.isConfidential && (
                             <Tooltip
                               label="Confidential: removal immediately terminates active portal & SSO sessions"
+                              multiline
+                              maw={320}
                               withArrow
                             >
                               <Badge
                                 size="xs"
-                                color="orange"
+                                color="indigo"
                                 leftSection={<IconShieldLock size={11} />}
                                 style={{ flexShrink: 0 }}
                               >
@@ -334,7 +336,7 @@ export function AdminDepartmentMapping() {
                       <Table.Td>
                         <Switch
                           size="xs"
-                          color="orange"
+                          color="indigo"
                           aria-label={`Mark ${dept.name} as confidential`}
                           checked={currentConfidential}
                           onChange={(e) => {
